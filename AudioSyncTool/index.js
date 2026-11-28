@@ -9,7 +9,7 @@ const songModules = import.meta.glob("./*/*.json", { eager: true, import: "defau
 
 // Parts play in this order when present. Any other part name is still played,
 // after these, with the default voice.
-const PART_ORDER = ["brass", "strings", "woodwinds", "percussion"];
+const PART_ORDER = ["brass", "strings", "woodwinds", "piano", "percussion"];
 
 function titleFromId(id) {
   return id
@@ -114,6 +114,17 @@ const VOICE_PROFILES = {
     vibrato: { frequency: 5.6, depth: 0.1 },
     swell: 0.14,
     strum: 0.008,
+    trimDb: -3,
+  },
+  // Piano: struck strings, so a fast hammer attack with a long, decaying tail.
+  // Chords are spread very slightly, and the part doesn't swell with the phrase.
+  piano: {
+    oscillator: { type: "triangle" },
+    envelope: { attack: 0.005, decay: 0.8, sustain: 0.15, release: 0.8 },
+    filterHz: 6500,
+    vibrato: null,
+    swell: 0.04,
+    strum: 0.004,
     trimDb: -3,
   },
   percussion: {
