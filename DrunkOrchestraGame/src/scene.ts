@@ -1,6 +1,165 @@
 import { GlowFilter } from "pixi-filters";
-import { Container, Sprite, Assets, type Application } from "pixi.js";
+import { Container, Sprite, Assets, type Application, Text, TextStyle, Graphics } from "pixi.js";
 import { RetentionMeter, DebugSliders, GameOverScreen } from "./retention.ts";
+
+export interface OrchestraUI {
+  sectionDisplay: Text;
+  gestureDisplay: Text;
+  updateSection: (section: number) => void;
+  updateGesture: (gesture: string) => void;
+}
+
+function createOrchestraUI(app: Application): OrchestraUI {
+  const container = new Container();
+  container.zIndex = 1000;
+
+  // Section display (left hand) - top center
+  const sectionStyle = new TextStyle({
+    fontFamily: "Arial, sans-serif",
+    fontSize: 48,
+    fontWeight: "bold",
+    fill: 0x4ade80,
+    stroke: { color: 0x000000, width: 4 },
+    align: "center",
+  });
+
+  const sectionLabelStyle = new TextStyle({
+    fontFamily: "Arial, sans-serif",
+    fontSize: 18,
+    fontWeight: "bold",
+    fill: 0xffffff,
+    stroke: { color: 0x000000, width: 2 },
+    align: "center",
+  });
+
+  const sectionLabel = new Text({ text: "SECTION", style: sectionLabelStyle });
+  sectionLabel.anchor.set(0.5);
+  sectionLabel.x = app.screen.width / 2;
+  sectionLabel.y = 40;
+  container.addChild(sectionLabel);
+
+  const sectionDisplay = new Text({ text: "1", style: sectionStyle });
+  sectionDisplay.anchor.set(0.5);
+  sectionDisplay.x = app.screen.width / 2;
+  sectionDisplay.y = 80;
+  container.addChild(sectionDisplay);
+
+  // Section indicator bar (5 sections)
+  const sectionBar = new Graphics();
+  const barWidth = 300;
+  const barHeight = 8;
+  const barX = app.screen.width / 2 - barWidth / 2;
+  const barY = 120;
+  sectionBar.roundRect(barX, barY, barWidth, barHeight, 4);
+  sectionBar.fill({ color: 0x1a1a2e, alpha: 0.9 });
+  sectionBar.stroke({ width: 2, color: 0x4a4a6a, alpha: 0.8 });
+  container.addChild(sectionBar);
+
+  const sectionFill = new Graphics();
+  container.addChild(sectionFill);
+
+  // Gesture display (right hand) - top right
+  const gestureStyle = new TextStyle({
+    fontFamily: "Arial, sans-serif",
+    fontSize: 32,
+    fontWeight: "bold",
+    fill: 0xf87171,
+    stroke: { color: 0x000000, width: 4 },
+    align: "right",
+  });
+
+  const gestureLabelStyle = new TextStyle({
+    fontFamily: "Arial, sans-serif",
+    fontSize: 14,
+    fontWeight: "bold",
+    fill: 0xffffff,
+    stroke: { color: 0x000000, width: 2 },
+    align: "right",
+  });
+
+  const gestureLabel = new Text({ text: "RIGHT HAND MODE", style: gestureLabelStyle });
+  gestureLabel.anchor.set(1, 0);
+  gestureLabel.x = app.screen.width - 20;
+  gestureLabel.y = 40;
+  container.addChild(gestureLabel);
+
+  const gestureDisplay = new Text({ text: "—", style: gestureStyle });
+  gestureDisplay.anchor.set(1, 0);
+  gestureDisplay.x = app.screen.width - 20;
+  gestureDisplay.y = 70;
+  container.addChild(gestureDisplay);
+
+  // Gesture legend
+  const legendStyle = new TextStyle({
+    fontFamily: "Arial, sans-serif",
+    fontSize: 12,
+    fill: 0xaaaaaa,
+    stroke: { color: 0x000000, width: 2 },
+    align: "right",
+  });
+
+  const legendText = "✋ Palm = Pitch  👍 Thumbs Up = Tempo  ✌️ Peace = Volume";
+  const legendDisplay = new Text({ text: legendText, style: legendStyle });
+  legendDisplay.anchor.set(1, 0);
+  legendDisplay.x = app.screen.width - 20;
+  legendDisplay.y = 110;
+  container.addChild(legendDisplay);
+
+  function updateSection(section: number): void {
+    const clampedSection = Math.min(Math.max(section, 1), 5);
+    sectionDisplay.text = clampedSection.toString();
+
+    // Update section fill bar
+    sectionFill.clear();
+    const fillWidth = (clampedSection / 5) * barWidth;
+    sectionFill.roundRect(barX, barY, fillWidth, barHeight, 4);
+    const hue = (clampedSection - 1) / 5 * 120; // Green to yellow
+    sectionFill.fill({ color: `hsl(${hue}, 80%, 50%)`, alpha: 0.9 });
+  }
+
+  function updateGesture(gesture: string): void {
+    const gestureNames: Record<string, string> = {
+      'palm': '✋ PITCH',
+      'thumbsUp': '👍 TEMPO',
+      'peace': '✌️ VOLUME',
+      'unknown': '—'
+    };
+    gestureDisplay.text = gestureNames[gesture] || gesture;
+  }
+
+  // Initial update
+  updateSection(1);
+  updateGesture('unknown');
+
+  // Handle resize
+  const handleResize = () => {
+    sectionLabel.x = app.screen.width / 2;
+    sectionLabel.y = 40;
+    sectionDisplay.x = app.screen.width / 2;
+    sectionDisplay.y = 80;
+
+    const newBarWidth = Math.min(300, app.screen.width - 40);
+    const newBarX = app.screen.width / 2 - newBarWidth / 2;
+    sectionBar.clear();
+    sectionBar.roundRect(newBarX, barY, newBarWidth, barHeight, 4);
+    sectionBar.fill({ color: 0x1a1a2e, alpha: 0.9 });
+    sectionBar.stroke({ width: 2, color: 0x4a4a6a, alpha: 0.8 });
+    updateSection(parseInt(sectionDisplay.text));
+
+    gestureLabel.x = app.screen.width - 20;
+    gestureDisplay.x = app.screen.width - 20;
+    legendDisplay.x = app.screen.width - 20;
+  };
+
+  app.renderer.on("resize", handleResize);
+
+  return {
+    sectionDisplay,
+    gestureDisplay,
+    updateSection,
+    updateGesture,
+  };
+}
 
 export function createScene(app: Application): Container {
   const scene = new Container();
@@ -11,6 +170,10 @@ export function createScene(app: Application): Container {
   bg.height = app.screen.height;
   bg.texture.source.scaleMode = "nearest";
   scene.addChild(bg);
+
+  // Orchestra UI (section + gesture displays)
+  const orchestraUI = createOrchestraUI(app);
+  scene.addChild(orchestraUI.sectionDisplay.parent!); // Add the container
 
   // Audience Retention Meter - positioned on right side
   const meterWidth = 60;
@@ -32,11 +195,11 @@ export function createScene(app: Application): Container {
 
   scene.addChild(retentionMeter);
 
-  // Create 4 bunnies in a line
+  // Create 4 bunnies in a line (representing orchestra sections)
   const bunnies: Sprite[] = [];
   const bunnyTexture = Assets.get("bunny");
   bunnyTexture.scaleMode = "nearest";
-  const spacing = 100;
+  const spacing = 120;
   const startX = app.screen.width / 2 - (spacing * 3) / 2;
   const y = app.screen.height / 2;
 
@@ -86,6 +249,26 @@ export function createScene(app: Application): Container {
     bunnies.push(bunny);
   }
 
+  // Section labels under bunnies
+  const sectionLabelStyle = new TextStyle({
+    fontFamily: "Arial, sans-serif",
+    fontSize: 16,
+    fontWeight: "bold",
+    fill: 0xffffff,
+    stroke: { color: 0x000000, width: 3 },
+    align: "center",
+  });
+
+  const sectionLabels: Text[] = [];
+  for (let i = 0; i < 4; i++) {
+    const label = new Text({ text: `Section ${i + 1}`, style: sectionLabelStyle });
+    label.anchor.set(0.5);
+    label.x = startX + i * spacing;
+    label.y = y + 80;
+    scene.addChild(label);
+    sectionLabels.push(label);
+  }
+
   // Debug Sliders - positioned on left side
   const debugSliders = new DebugSliders(40, (app.screen.height - 250) / 2, 200);
 
@@ -118,6 +301,11 @@ export function createScene(app: Application): Container {
       bunny.cursor = "pointer";
     });
 
+    sectionLabels.forEach((label, i) => {
+      label.x = newStartX + i * spacing;
+      label.y = app.screen.height / 2 + 80;
+    });
+
     // Reset debug sliders to match
     debugSliders.setSliderValue("retention", 100);
     debugSliders.setSliderValue("drainRate", 8);
@@ -147,6 +335,11 @@ export function createScene(app: Application): Container {
       bunny.y = newY;
     });
 
+    sectionLabels.forEach((label, i) => {
+      label.x = newStartX + i * spacing;
+      label.y = newY + 80;
+    });
+
     // Reposition retention meter
     const newMeterX = app.screen.width - meterWidth - 40;
     const newMeterY = (app.screen.height - meterHeight) / 2;
@@ -167,6 +360,10 @@ export function createScene(app: Application): Container {
         bunny.eventMode = "static";
         bunny.cursor = "pointer";
       });
+      sectionLabels.forEach((label, i) => {
+        label.x = newStartX2 + i * spacing;
+        label.y = app.screen.height / 2 + 80;
+      });
       debugSliders.setSliderValue("retention", 100);
       debugSliders.setSliderValue("drainRate", 8);
       debugSliders.setSliderValue("fillRate", 20);
@@ -184,6 +381,9 @@ export function createScene(app: Application): Container {
     gameOverScreen.destroy();
     Container.prototype.destroy.call(scene);
   };
+
+  // Attach orchestraUI to scene for access from main.ts
+  (scene as any).orchestraUI = orchestraUI;
 
   return scene;
 }

@@ -339,7 +339,7 @@ export class DebugSliders extends Container {
     callback: (value: number) => void
   ): void {
     const index = this._sliders.size;
-    const sliderX = index * 220 + 10;
+    const sliderX = index * 70 + 10;
     const barHeight = 150;
     const barY = 40;
 

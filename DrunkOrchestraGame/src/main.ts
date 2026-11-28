@@ -165,10 +165,15 @@ function drawPreviewLandmarks(result: HandTrackingResult) {
       ctx.font = "bold 12px sans-serif";
       ctx.fillText(`${label} (${pose.handednessConfidence.toFixed(2)})`, wx + 8, wy - 8);
 
-      // Draw clench indicator
-      ctx.fillStyle = pose.clench > 0.5 ? "#f87171" : "#4ade80";
+      // Draw extended finger count and gesture
+      ctx.fillStyle = "#4ade80";
       ctx.font = "11px sans-serif";
-      ctx.fillText(`Clench: ${Math.round(pose.clench * 100)}%`, wx + 8, wy + 8);
+      ctx.fillText(`Fingers: ${pose.extendedFingerCount}`, wx + 8, wy + 8);
+
+      if (pose.gesture) {
+        ctx.fillStyle = "#f87171";
+        ctx.fillText(`Gesture: ${pose.gesture}`, wx + 8, wy + 20);
+      }
     }
   }
 }
@@ -177,6 +182,9 @@ await Assets.load(assets, setLoadingProgress);
 
 const scene = createScene(app);
 app.stage.addChild(scene);
+
+// Get orchestra UI from scene
+const orchestraUI = (scene as any).orchestraUI;
 
 // Create generalized hand cursors for both hands (landmark 9 = middle finger MCP)
 const rightCursor = createRightHandCursor({ radius: 30, zIndex: 1000, landmarkIndex: 9, smoothing: 0.3 });
@@ -193,7 +201,7 @@ app.stage.addChild(rightCursor, leftCursor);
 let prevRightHand: HandTrackingResult["rightHand"] = null;
 let prevLeftHand: HandTrackingResult["leftHand"] = null;
 
-// Hand tracking callback - update both cursors
+// Hand tracking callback - update both cursors and UI
 (window as any).onHandTrackingResult = (result: HandTrackingResult) => {
   // Reset smoothing when hand is newly detected
   if (result.rightHand && !prevRightHand) {
@@ -210,6 +218,20 @@ let prevLeftHand: HandTrackingResult["leftHand"] = null;
 
   // Update left hand cursor
   leftCursor.updateFromPose(result.leftHand, app.screen.width, app.screen.height, true);
+
+  // Update orchestra UI based on hand tracking
+  if (orchestraUI) {
+    // Left hand: section controlled by number of extended fingers (1-5)
+    if (result.leftHand) {
+      const section = Math.max(1, result.leftHand.extendedFingerCount);
+      orchestraUI.updateSection(section);
+    }
+
+    // Right hand: gesture controls parameter (pitch, tempo, volume)
+    if (result.rightHand && result.rightHand.gesture) {
+      orchestraUI.updateGesture(result.rightHand.gesture);
+    }
+  }
 };
 
 gameReady(app);

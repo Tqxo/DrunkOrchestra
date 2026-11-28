@@ -34,6 +34,8 @@ export interface Landmark {
   presence?: number;
 }
 
+export type RightHandGesture = 'palm' | 'thumbsUp' | 'peace' | 'unknown';
+
 export interface HandPose {
   // Finger states (true = extended/open, false = curled/closed)
   fingers: FingerStates;
@@ -61,6 +63,12 @@ export interface HandPose {
 
   // Timestamp
   timestamp: number;
+
+  // Computed properties
+  // Number of extended fingers (0-5)
+  extendedFingerCount: number;
+  // Recognized gesture for right hand
+  gesture?: RightHandGesture;
 }
 
 export interface HandTrackingResult {
@@ -349,7 +357,10 @@ export class HandTracker {
         middle: current.fingers.middle,
         ring: current.fingers.ring,
         pinky: current.fingers.pinky
-      }
+      },
+      // Preserve computed properties (don't smooth these)
+      extendedFingerCount: current.extendedFingerCount,
+      gesture: current.gesture
     };
   }
 
@@ -392,6 +403,10 @@ export class HandTracker {
     const yawAngle = angleBetween(wristDirection, wristDirHorizontal);
     const wristYaw = wristDirection.y > 0 ? yawAngle : -yawAngle;
 
+    const extendedFingerCount = this.countExtendedFingers(fingers);
+    // Recognize gesture only for right hand (user's right = MediaPipe's Left in camera)
+    const gesture = !isLeft ? this.recognizeRightHandGesture(fingers) : undefined;
+
     return {
       fingers,
       clench,
@@ -401,7 +416,9 @@ export class HandTracker {
       palmNormal,
       handednessConfidence: handedness[0].score,
       landmarks: landmarks.map(lm => ({ x: lm.x, y: lm.y, z: lm.z, visibility: lm.visibility, presence: lm.presence })),
-      timestamp: performance.now()
+      timestamp: performance.now(),
+      extendedFingerCount,
+      gesture
     };
   }
 
@@ -436,6 +453,42 @@ export class HandTracker {
     }
 
     return states as FingerStates;
+  }
+
+  /**
+   * Count extended fingers (0-5)
+   */
+  private countExtendedFingers(fingers: FingerStates): number {
+    return Object.values(fingers).filter(v => v).length;
+  }
+
+  /**
+   * Recognize right-hand gesture based on finger states
+   * - palm: all 5 fingers extended
+   * - thumbsUp: only thumb extended
+   * - peace: index and middle extended (V sign)
+   * - unknown: anything else
+   */
+  private recognizeRightHandGesture(fingers: FingerStates): RightHandGesture {
+    const { thumb, index, middle, ring, pinky } = fingers;
+    const extendedCount = this.countExtendedFingers(fingers);
+
+    // Thumbs up: only thumb extended
+    if (extendedCount === 1 && thumb) {
+      return 'thumbsUp';
+    }
+
+    // Peace sign: index and middle extended, others curled
+    if (extendedCount === 2 && index && middle && !ring && !pinky && !thumb) {
+      return 'peace';
+    }
+
+    // Palm: all 5 fingers extended
+    if (extendedCount === 5) {
+      return 'palm';
+    }
+
+    return 'unknown';
   }
 
   private drawLandmarks(landmarksArray: NormalizedLandmark[][], handedness: HandLandmarkerResult['handedness']): void {
