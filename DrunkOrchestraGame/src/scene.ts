@@ -1,108 +1,63 @@
-import { sound } from "@pixi/sound";
-import { FancyButton } from "@pixi/ui";
-import gsap from "gsap";
 import { GlowFilter } from "pixi-filters";
-import { Container, Sprite, Text } from "pixi.js";
-import type { Application } from "pixi.js";
+import { Container, Sprite, Assets, Application, BlurFilter } from "pixi.js";
 
-import { createSpinningCube } from "./cube.ts";
-
-/** How high the bunny jumps */
-const JUMP_HEIGHT = 120;
-
-/**
- * A glowing bunny in front of a spinning 3D cube, and a button that makes the
- * bunny jump, centered on screen
- */
-export function createScene(app: Application) {
-  const root = new Container();
+export function createScene(app: Application): Container {
   const scene = new Container();
 
-  const glow = new GlowFilter({ distance: 20, outerStrength: 1.5 });
-  const bg = Sprite.from("background");
-  bg.anchor.set(0.5);
+  // Background
+  const bg = Sprite.from(Assets.get("background"));
+  bg.width = app.screen.width;
+  bg.height = app.screen.height;
   bg.texture.source.scaleMode = "nearest";
+  scene.addChild(bg);
 
-  gsap.to(glow, {
-    outerStrength: 5,
-    duration: 1,
-    repeat: -1,
-    yoyo: true,
-    ease: "sine.inOut",
-  });
+  // Create 4 bunnies in a line
+  const bunnies: Sprite[] = [];
+  const bunnyTexture = Assets.get("bunny");
+  bunnyTexture.scaleMode = "nearest";
+  const spacing = 100;
+  const startX = app.screen.width / 2 - (spacing * 3) / 2;
+  const y = app.screen.height / 2;
 
-  const bunny = Sprite.from("bunny");
+  for (let i = 0; i < 4; i++) {
+    const bunny = new Sprite(bunnyTexture);
+    bunny.anchor.set(0.5);
+    bunny.x = startX + i * spacing;
+    bunny.y = y;
+    bunny.scale.set(2);
+    bunny.eventMode = "static";
+    bunny.cursor = "pointer";
 
-  bunny.anchor.set(0.5);
-  bunny.scale.set(3);
-  bunny.filters = [glow];
+    // Original scale for reference
+    const originalScale = 2;
 
-  const button = new FancyButton({
-    defaultView: "button",
-    text: new Text({
-      text: "Jump",
-      style: { fill: 0x4a4a4a, fontSize: 44, fontWeight: "bold" },
-    }),
-    textOffset: { y: -12 },
-    anchor: 0.5,
-    scale: 0.7,
-    animations: {
-      hover: { props: { scale: { x: 1.05, y: 1.05 } }, duration: 100 },
-      pressed: { props: { scale: { x: 0.95, y: 0.95 } }, duration: 100 },
-    },
-  });
+    // Glow filter for hover effect
+    const glowFilter = new GlowFilter();
+    glowFilter.outerStrength = 0;
+    bunny.filters = [glowFilter];
 
-  button.y = 160;
-  button.onPress.connect(() => {
-    sound.play("sfx-press");
-    jump(bunny);
-  });
+    // Hover handlers
+    bunny.on("pointerover", () => {
+      glowFilter.outerStrength = 8;
+      bunny.tint = 0xffff00; // Yellow tint for glow
+    });
 
-  scene.addChild(bunny, button);
+    bunny.on("pointerout", () => {
+      glowFilter.outerStrength = 0;
+      bunny.tint = 0xffffff;
+    });
 
-  const bounds = scene.getLocalBounds().clone();
+    // Click handler - bounce animation
+    bunny.on("pointerdown", () => {
+      bunny.scale.set(originalScale * 1.3);
+      setTimeout(() => {
+        bunny.scale.set(originalScale);
+      }, 150);
+    });
 
-  // Leave room above the bunny for its jump
-  bounds.minY -= JUMP_HEIGHT;
-  scene.pivot.set(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+    scene.addChild(bunny);
+    bunnies.push(bunny);
+  }
 
-  // Center the scene, and shrink it to fit small screens, with a margin
-  const fit = (width: number, height: number) => {
-    const bgScale = Math.max(
-      width / bg.texture.width,
-      height / bg.texture.height,
-    );
-    bg.scale.set(bgScale);
-    bg.position.set(width / 2, height / 2);
-
-    scene.scale.set(
-      Math.min(1, width / (bounds.width + 80), height / (bounds.height + 80)),
-    );
-    scene.position.set(width / 2, height / 2);
-  };
-
-  fit(app.screen.width, app.screen.height);
-  app.renderer.on("resize", fit);
-
-  // Added behind the bunny and the button after measuring them, so the empty
-  // space around the cube doesn't change the layout
-  scene.addChildAt(createSpinningCube(app, 300), 0);
-
-  root.addChild(bg, scene);
-  return root;
-}
-
-function jump(bunny: Sprite) {
-  if (gsap.isTweening(bunny)) return;
-
-  gsap
-    .timeline()
-    .to(bunny, {
-      y: -JUMP_HEIGHT,
-      rotation: Math.PI * 2,
-      duration: 0.4,
-      ease: "power2.out",
-    })
-    .to(bunny, { y: 0, duration: 0.6, ease: "bounce.out" })
-    .set(bunny, { rotation: 0 });
+  return scene;
 }
