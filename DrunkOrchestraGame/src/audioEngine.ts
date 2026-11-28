@@ -15,16 +15,34 @@ export type PartId = (typeof PART_ORDER)[number];
 const LOOKAHEAD = 0.12;
 const TICK_MS = 25;
 
-// --- Simulation: tempo and pitch ------------------------------------------------
-const SIM_MIN_FACTOR = 0.8;
-const SIM_MAX_FACTOR = 1.25;
+// --- Simulation: tempo, pitch, and volume drift ---------------------------------
 const SIM_RETARGET_MIN = 2;
 const SIM_RETARGET_MAX = 5;
 const SIM_SMOOTHING = 1.2;
-const SIM_PITCH_RANGE = 100;
 const SIM_PITCH_RETARGET_MIN = 1.5;
 const SIM_PITCH_RETARGET_MAX = 4;
 const SIM_PITCH_SMOOTHING = 0.8;
+const SIM_VOLUME_SMOOTHING = 0.9;
+
+// Tweak how often random issues appear (lower = faster)
+export const DRIFT_INTERVAL_MIN = 1.5; // Min seconds between random section drifts (lower = faster)
+export const DRIFT_INTERVAL_MAX = 3.0; // Max seconds between random section drifts (lower = faster)
+export const INITIAL_DRIFT_DELAY = 1.0; // Seconds after playback starts before first drift
+export const MAX_CONCURRENT_ISSUES = 5;
+
+// Tweak how strong pitch, tempo, and volume drifts are
+export const DRIFT_STRENGTH = {
+  pitchCentsMin: 70,
+  pitchCentsMax: 140,
+  tempoDeltaMin: 0.14, // e.g. 0.14 -> 86% or 114% speed
+  tempoDeltaMax: 0.28, // e.g. 0.28 -> 72% or 128% speed
+  volumeQuietMinDb: -18,
+  volumeQuietMaxDb: -12,
+  volumeLoudMinDb: 5,
+  volumeLoudMaxDb: 8,
+};
+
+export type DriftParameter = "pitch" | "tempo" | "volume";
 
 const MIN_PERCENT = 6.25;
 
@@ -210,6 +228,9 @@ interface OrchestraTrack {
   simCents: number;
   targetCents: number;
   nextPitchRetargetAt: number;
+  volumeDriftDb: number;
+  targetVolumeDriftDb: number;
+  activeIssues: Set<DriftParameter>;
   simActive: boolean;
   idx: number;
   origPos: number;
@@ -233,6 +254,7 @@ export interface SectionAudioInfo {
   muted: boolean;
   liveBpm: number;
   liveCents: number;
+  activeIssues: DriftParameter[];
 }
 
 const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
@@ -319,7 +341,11 @@ export class OrchestraAudioEngine {
   private loading = false;
   private playing = false;
   private simulating = false;
+  private autoRandomize = true;
+  private nextDriftAt = 0;
   private humanize = true;
+  private driftStrength = { ...DRIFT_STRENGTH };
+  public onIssueChange?: (sectionIndex: number, issues: DriftParameter[]) => void;
 
   public async load(): Promise<void> {
     if (this.loaded || this.loading) return;
@@ -410,6 +436,9 @@ export class OrchestraAudioEngine {
       simCents: 0,
       targetCents: 0,
       nextPitchRetargetAt: 0,
+      volumeDriftDb: 0,
+      targetVolumeDriftDb: 0,
+      activeIssues: new Set<DriftParameter>(),
       simActive: false,
       idx: 0,
       origPos: 0,
@@ -475,6 +504,7 @@ export class OrchestraAudioEngine {
     const now = Tone.now();
     this.simulating = simulate;
     this.playing = true;
+    this.nextDriftAt = now + INITIAL_DRIFT_DELAY;
 
     const sharedPhase = rand(0, 2 * Math.PI);
     const chosen = simulate ? chooseDrifting(this.tracks.length) : this.tracks.map(() => false);
@@ -489,6 +519,10 @@ export class OrchestraAudioEngine {
       t.simCents = 0;
       t.targetCents = 0;
       t.nextPitchRetargetAt = now;
+      t.volumeDriftDb = 0;
+      t.targetVolumeDriftDb = 0;
+      t.activeIssues.clear();
+      this.onIssueChange?.(i, []);
       t.timeWander = 0;
       t.pitchWander = 0;
       t.phraseOffset = sharedPhase + rand(-0.35, 0.35);
@@ -516,7 +550,7 @@ export class OrchestraAudioEngine {
     this.simulating = false;
 
     const now = Tone.now();
-    for (const t of this.tracks) {
+    this.tracks.forEach((t, i) => {
       this.setGate(t, 0, now);
       t.sampler.releaseAll();
       t.idx = 0;
@@ -524,20 +558,137 @@ export class OrchestraAudioEngine {
       t.done = false;
       t.simActive = false;
       t.factor = 1;
+      t.targetFactor = 1;
       t.simCents = 0;
       t.targetCents = 0;
+      t.volumeDriftDb = 0;
+      t.targetVolumeDriftDb = 0;
+      if (t.activeIssues.size > 0) {
+        t.activeIssues.clear();
+        this.onIssueChange?.(i, []);
+      }
+      t.trim.volume.value = t.volumeDb <= -40 ? -Infinity : t.volumeDb + t.trimDb;
       t.timeWander = 0;
       t.pitchWander = 0;
       t.rate = this.trackRate(t);
       setSamplerDetune(t.sampler, t.editCents);
-    }
+    });
   }
 
   public setSectionVolume(sectionIndex: number, db: number): void {
     const t = this.tracks[sectionIndex];
     if (!t) return;
     t.volumeDb = db;
-    t.trim.volume.value = db <= -40 ? -Infinity : db + t.trimDb;
+    this.applyTrackVolume(t);
+  }
+
+  private applyTrackVolume(t: OrchestraTrack): void {
+    t.trim.volume.value = t.volumeDb <= -40 ? -Infinity : t.volumeDb + t.trimDb + t.volumeDriftDb;
+  }
+
+  public setAutoRandomize(enabled: boolean): void {
+    this.autoRandomize = enabled;
+  }
+
+  public setDriftStrength(partial: Partial<typeof DRIFT_STRENGTH>): void {
+    this.driftStrength = { ...this.driftStrength, ...partial };
+  }
+
+  public getDriftStrength(): typeof DRIFT_STRENGTH {
+    return { ...this.driftStrength };
+  }
+
+  public getSectionIssues(sectionIndex: number): DriftParameter[] {
+    const t = this.tracks[sectionIndex];
+    return t ? [...t.activeIssues] : [];
+  }
+
+  public getActiveIssueCount(): number {
+    return this.tracks.reduce((count, t) => count + t.activeIssues.size, 0);
+  }
+
+  public clearAllIssues(): void {
+    this.tracks.forEach((t, i) => {
+      t.targetFactor = 1;
+      t.targetCents = 0;
+      t.targetVolumeDriftDb = 0;
+      if (t.activeIssues.size > 0) {
+        t.activeIssues.clear();
+        this.onIssueChange?.(i, []);
+      }
+    });
+  }
+
+  public triggerRandomDrift(
+    sectionIndex?: number,
+    param?: DriftParameter
+  ): { sectionIndex: number; param: DriftParameter } | null {
+    const params: DriftParameter[] = ["pitch", "tempo", "volume"];
+    const candidates: Array<{ sectionIndex: number; param: DriftParameter }> = [];
+
+    const indices =
+      sectionIndex !== undefined
+        ? this.tracks[sectionIndex] && !this.tracks[sectionIndex].done
+          ? [sectionIndex]
+          : []
+        : this.tracks.map((t, i) => ({ t, i })).filter(({ t }) => !t.done).map(({ i }) => i);
+
+    for (const i of indices) {
+      const t = this.tracks[i];
+      const allowedParams = param ? [param] : params;
+      for (const p of allowedParams) {
+        if (!t.activeIssues.has(p)) {
+          candidates.push({ sectionIndex: i, param: p });
+        }
+      }
+    }
+
+    if (candidates.length === 0) return null;
+
+    const chosen = candidates[Math.floor(Math.random() * candidates.length)];
+    const t = this.tracks[chosen.sectionIndex];
+    t.activeIssues.add(chosen.param);
+
+    if (chosen.param === "pitch") {
+      const sign = Math.random() < 0.5 ? -1 : 1;
+      t.targetCents =
+        sign * rand(this.driftStrength.pitchCentsMin, this.driftStrength.pitchCentsMax);
+      t.nextPitchRetargetAt = Tone.now() + rand(SIM_PITCH_RETARGET_MIN, SIM_PITCH_RETARGET_MAX);
+    } else if (chosen.param === "tempo") {
+      const delta = rand(this.driftStrength.tempoDeltaMin, this.driftStrength.tempoDeltaMax);
+      t.targetFactor = Math.max(0.25, Math.random() < 0.5 ? 1 - delta : 1 + delta);
+      t.nextRetargetAt = Tone.now() + rand(SIM_RETARGET_MIN, SIM_RETARGET_MAX);
+    } else {
+      t.targetVolumeDriftDb =
+        Math.random() < 0.5
+          ? rand(this.driftStrength.volumeQuietMinDb, this.driftStrength.volumeQuietMaxDb)
+          : rand(this.driftStrength.volumeLoudMinDb, this.driftStrength.volumeLoudMaxDb);
+    }
+
+    this.onIssueChange?.(chosen.sectionIndex, [...t.activeIssues]);
+    return chosen;
+  }
+
+  public fixSectionIssue(sectionIndex: number, param: DriftParameter): boolean {
+    const t = this.tracks[sectionIndex];
+    if (!t || !t.activeIssues.has(param)) return false;
+
+    t.activeIssues.delete(param);
+    if (param === "pitch") {
+      t.targetCents = 0;
+      t.simCents = 0;
+      setSamplerDetune(t.sampler, this.trackPitchCents(t));
+    } else if (param === "tempo") {
+      t.targetFactor = 1;
+      t.factor = 1;
+    } else {
+      t.targetVolumeDriftDb = 0;
+      t.volumeDriftDb = 0;
+      this.applyTrackVolume(t);
+    }
+
+    this.onIssueChange?.(sectionIndex, [...t.activeIssues]);
+    return true;
   }
 
   public setSectionTempo(sectionIndex: number, pct: number): void {
@@ -575,6 +726,7 @@ export class OrchestraAudioEngine {
       muted: t.muted,
       liveBpm: Math.round(t.baseBpm * t.editRatio * t.factor),
       liveCents: this.trackPitchCents(t),
+      activeIssues: [...t.activeIssues],
     }));
   }
 
@@ -609,24 +761,47 @@ export class OrchestraAudioEngine {
     t.pitchWander = t.pitchWander * a + HUMAN_PITCH_WANDER * s * bell();
   }
 
-  private updateSimulation(dt: number, now: number): void {
+  private updateDrift(dt: number, now: number): void {
     const kTempo = 1 - Math.exp(-dt / SIM_SMOOTHING);
     const kPitch = 1 - Math.exp(-dt / SIM_PITCH_SMOOTHING);
+    const kVol = 1 - Math.exp(-dt / SIM_VOLUME_SMOOTHING);
+
+    if (this.autoRandomize && now >= this.nextDriftAt) {
+      if (this.getActiveIssueCount() < MAX_CONCURRENT_ISSUES) {
+        this.triggerRandomDrift();
+      }
+      this.nextDriftAt = now + rand(DRIFT_INTERVAL_MIN, DRIFT_INTERVAL_MAX);
+    }
 
     for (const t of this.tracks) {
-      if (!t.simActive) continue;
-
-      if (now >= t.nextRetargetAt) {
-        t.targetFactor = rand(SIM_MIN_FACTOR, SIM_MAX_FACTOR);
-        t.nextRetargetAt = now + rand(SIM_RETARGET_MIN, SIM_RETARGET_MAX);
+      if (this.simulating && t.simActive) {
+        if (now >= t.nextRetargetAt) {
+          const delta = rand(this.driftStrength.tempoDeltaMin, this.driftStrength.tempoDeltaMax);
+          t.targetFactor = Math.max(0.25, Math.random() < 0.5 ? 1 - delta : 1 + delta);
+          t.nextRetargetAt = now + rand(SIM_RETARGET_MIN, SIM_RETARGET_MAX);
+        }
+        if (now >= t.nextPitchRetargetAt) {
+          t.targetCents = rand(-this.driftStrength.pitchCentsMax, this.driftStrength.pitchCentsMax);
+          t.nextPitchRetargetAt = now + rand(SIM_PITCH_RETARGET_MIN, SIM_PITCH_RETARGET_MAX);
+        }
+      } else {
+        if (t.activeIssues.has("tempo") && now >= t.nextRetargetAt) {
+          const delta = rand(this.driftStrength.tempoDeltaMin, this.driftStrength.tempoDeltaMax);
+          t.targetFactor = Math.max(0.25, Math.random() < 0.5 ? 1 - delta : 1 + delta);
+          t.nextRetargetAt = now + rand(SIM_RETARGET_MIN, SIM_RETARGET_MAX);
+        }
+        if (t.activeIssues.has("pitch") && now >= t.nextPitchRetargetAt) {
+          const sign = t.targetCents >= 0 ? 1 : -1;
+          t.targetCents =
+            sign * rand(this.driftStrength.pitchCentsMin, this.driftStrength.pitchCentsMax);
+          t.nextPitchRetargetAt = now + rand(SIM_PITCH_RETARGET_MIN, SIM_PITCH_RETARGET_MAX);
+        }
       }
+
       t.factor += (t.targetFactor - t.factor) * kTempo;
-
-      if (now >= t.nextPitchRetargetAt) {
-        t.targetCents = rand(-SIM_PITCH_RANGE, SIM_PITCH_RANGE);
-        t.nextPitchRetargetAt = now + rand(SIM_PITCH_RETARGET_MIN, SIM_PITCH_RETARGET_MAX);
-      }
       t.simCents += (t.targetCents - t.simCents) * kPitch;
+      t.volumeDriftDb += (t.targetVolumeDriftDb - t.volumeDriftDb) * kVol;
+      this.applyTrackVolume(t);
     }
   }
 
@@ -643,9 +818,7 @@ export class OrchestraAudioEngine {
     const now = Tone.now();
     const dt = Math.max(0, now - this.lastTick);
 
-    if (this.simulating) {
-      this.updateSimulation(dt, now);
-    }
+    this.updateDrift(dt, now);
     this.lastTick = now;
 
     let anyPlaying = false;

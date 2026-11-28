@@ -239,6 +239,8 @@ let prevLeftHand: HandTrackingResult["leftHand"] = null;
     // Right hand: gesture controls parameter (pitch, tempo, volume)
     if (result.rightHand && result.rightHand.gesture) {
       orchestraUI.updateGesture(result.rightHand.gesture);
+    } else {
+      orchestraUI.updateGesture("unknown");
     }
   }
 };

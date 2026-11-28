@@ -1,8 +1,20 @@
 import { GlowFilter } from "pixi-filters";
-import { Container, Sprite, Assets, type Application, Text, TextStyle, Graphics } from "pixi.js";
+import { Container, Sprite, Assets, type Application, Text, TextStyle, Graphics, type Ticker } from "pixi.js";
 import * as Tone from "tone";
 import { RetentionMeter, DebugSliders, GameOverScreen } from "./retention.ts";
-import { OrchestraAudioEngine } from "./audioEngine.ts";
+import { OrchestraAudioEngine, type DriftParameter } from "./audioEngine.ts";
+
+const GESTURE_TO_PARAM: Record<string, DriftParameter> = {
+  palm: "pitch",
+  thumbsUp: "tempo",
+  peace: "volume",
+};
+
+const ISSUE_DISPLAY: Record<DriftParameter, { text: string; color: number }> = {
+  pitch: { text: "✋ PITCH!", color: 0xfbbf24 },
+  tempo: { text: "👍 TEMPO!", color: 0x38bdf8 },
+  volume: { text: "✌️ VOLUME!", color: 0xf472b6 },
+};
 
 const SECTION_INSTRUMENTS = [
   { name: "Brass", instrument: "Trumpet" },
@@ -18,6 +30,7 @@ export interface OrchestraUI {
   updateSection: (section: number) => void;
   updateGesture: (gesture: string) => void;
   onSectionChange?: (section: number) => void;
+  onGestureChange?: (gesture: string) => void;
 }
 
 function createOrchestraUI(app: Application): OrchestraUI {
@@ -139,6 +152,7 @@ function createOrchestraUI(app: Application): OrchestraUI {
       'unknown': '—'
     };
     gestureDisplay.text = gestureNames[gesture] || gesture;
+    ui.onGestureChange?.(gesture);
   }
 
   const ui: OrchestraUI = {
@@ -363,6 +377,18 @@ export function createScene(app: Application): Container {
   });
 
   const sectionLabels: Text[] = [];
+  const issueBadges: Text[] = [];
+  const fixedTimers: Array<ReturnType<typeof setTimeout> | null> = [null, null, null, null, null];
+
+  const issueBadgeStyle = new TextStyle({
+    fontFamily: '"Geist Pixel", monospace',
+    fontSize: 14,
+    fontWeight: "bold",
+    fill: 0xfbbf24,
+    stroke: { color: 0x000000, width: 3 },
+    align: "center",
+  });
+
   for (let i = 0; i < 5; i++) {
     const info = SECTION_INSTRUMENTS[i];
     const label = new Text({
@@ -374,15 +400,148 @@ export function createScene(app: Application): Container {
     label.y = y + 84;
     scene.addChild(label);
     sectionLabels.push(label);
+
+    const badge = new Text({
+      text: "",
+      style: issueBadgeStyle.clone(),
+    });
+    badge.anchor.set(0.5);
+    badge.x = startX + i * spacing;
+    badge.y = y - 76;
+    badge.visible = false;
+    scene.addChild(badge);
+    issueBadges.push(badge);
   }
 
+  let currentSection = 1;
+  let currentGesture = "unknown";
+
   const highlightActiveSection = (section: number) => {
+    currentSection = section;
     sectionLabels.forEach((label, idx) => {
       label.style.fill = idx + 1 === section ? 0x4ade80 : 0xffffff;
     });
   };
-  orchestraUI.onSectionChange = highlightActiveSection;
+
+  const tryFixActiveSection = () => {
+    if (retentionMeter.isGameOver()) return;
+    const param = GESTURE_TO_PARAM[currentGesture];
+    if (!param) return;
+
+    const idx = currentSection - 1;
+    if (audioEngine.fixSectionIssue(idx, param)) {
+      retentionMeter.setValue(retentionMeter.getValue() + 12);
+
+      const bunny = bunnies[idx];
+      if (bunny) {
+        bunny.scale.set(2 * 1.3);
+        setTimeout(() => {
+          if (!audioDisposed) bunny.scale.set(2);
+        }, 180);
+      }
+
+      const badge = issueBadges[idx];
+      if (badge) {
+        if (fixedTimers[idx]) clearTimeout(fixedTimers[idx]!);
+        const remaining = audioEngine.getSectionIssues(idx);
+        if (remaining.length > 0) {
+          badge.text = remaining.map((r) => ISSUE_DISPLAY[r].text).join("\n");
+          badge.style.fill = ISSUE_DISPLAY[remaining[0]].color;
+          badge.visible = true;
+        } else {
+          badge.text = "✓ FIXED!";
+          badge.style.fill = 0x4ade80;
+          badge.visible = true;
+          fixedTimers[idx] = setTimeout(() => {
+            if (!audioDisposed && audioEngine.getSectionIssues(idx).length === 0) {
+              badge.visible = false;
+            }
+            fixedTimers[idx] = null;
+          }, 700);
+        }
+      }
+    }
+  };
+
+  audioEngine.onIssueChange = (sectionIndex, issues) => {
+    const badge = issueBadges[sectionIndex];
+    const bunny = bunnies[sectionIndex];
+    if (!badge || !bunny) return;
+
+    if (issues.length > 0) {
+      if (fixedTimers[sectionIndex]) {
+        clearTimeout(fixedTimers[sectionIndex]!);
+        fixedTimers[sectionIndex] = null;
+      }
+      badge.text = issues.map((issue) => ISSUE_DISPLAY[issue].text).join("\n");
+      badge.style.fill = ISSUE_DISPLAY[issues[0]].color;
+      badge.visible = true;
+      bunny.tint = 0xffb4a2;
+    } else {
+      bunny.tint = 0xffffff;
+      bunny.rotation = 0;
+      if (!fixedTimers[sectionIndex]) {
+        badge.visible = false;
+      }
+    }
+  };
+
+  orchestraUI.onSectionChange = (section) => {
+    highlightActiveSection(section);
+    tryFixActiveSection();
+  };
+  orchestraUI.onGestureChange = (gesture) => {
+    currentGesture = gesture;
+    tryFixActiveSection();
+  };
   highlightActiveSection(1);
+
+  // Keyboard shortcuts for section (1-5) and gesture (P=pitch, T=tempo, V=volume)
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (retentionMeter.isGameOver()) return;
+    if (e.key >= "1" && e.key <= "5") {
+      orchestraUI.updateSection(Number(e.key));
+    } else if (e.key === "p" || e.key === "P") {
+      orchestraUI.updateGesture("palm");
+    } else if (e.key === "t" || e.key === "T") {
+      orchestraUI.updateGesture("thumbsUp");
+    } else if (e.key === "v" || e.key === "V") {
+      orchestraUI.updateGesture("peace");
+    }
+  };
+  window.addEventListener("keydown", onKeyDown);
+
+  // Per-frame animation for drunk bunnies and retention drain/recovery
+  let wobbleTime = 0;
+  const onTick = (ticker: Ticker) => {
+    if (retentionMeter.isGameOver()) return;
+    const dt = ticker.deltaTime / 60;
+    wobbleTime += dt;
+
+    const baseStartX = app.screen.width / 2 - (spacing * 4) / 2;
+    for (let i = 0; i < bunnies.length; i++) {
+      const bunny = bunnies[i];
+      const issues = audioEngine.getSectionIssues(i);
+      if (issues.length > 0) {
+        const amp = 1 + (issues.length - 1) * 0.35;
+        bunny.rotation = Math.sin(wobbleTime * 10 + i * 1.7) * 0.14 * amp;
+        bunny.x = baseStartX + i * spacing + Math.sin(wobbleTime * 14 + i) * 4 * amp;
+      } else {
+        bunny.rotation = 0;
+        bunny.x = baseStartX + i * spacing;
+      }
+    }
+
+    if (audioEngine.isPlaying()) {
+      const issueCount = audioEngine.getActiveIssueCount();
+      if (issueCount > 0) {
+        retentionMeter.setValue(retentionMeter.getValue() - issueCount * 3.5 * dt);
+      } else {
+        retentionMeter.setValue(retentionMeter.getValue() + 2.0 * dt);
+      }
+    }
+  };
+  app.ticker.add(onTick);
 
   // Debug Sliders - positioned on left side
   const debugSliders = new DebugSliders(40, (app.screen.height - 250) / 2, 200);
@@ -419,6 +578,11 @@ export function createScene(app: Application): Container {
     sectionLabels.forEach((label, i) => {
       label.x = newStartX + i * spacing;
       label.y = app.screen.height / 2 + 84;
+    });
+
+    issueBadges.forEach((badge, i) => {
+      badge.x = newStartX + i * spacing;
+      badge.y = app.screen.height / 2 - 76;
     });
 
     // Reset debug sliders to match
@@ -465,6 +629,11 @@ export function createScene(app: Application): Container {
       label.y = newY + 84;
     });
 
+    issueBadges.forEach((badge, i) => {
+      badge.x = newStartX + i * spacing;
+      badge.y = newY - 76;
+    });
+
     // Reposition retention meter
     const newMeterX = app.screen.width - meterWidth - 40;
     const newMeterY = (app.screen.height - meterHeight) / 2;
@@ -484,8 +653,13 @@ export function createScene(app: Application): Container {
   // Cleanup on destroy
   scene.destroy = () => {
     audioDisposed = true;
+    app.ticker.remove(onTick);
     window.removeEventListener("pointerdown", onFirstGesture);
     window.removeEventListener("keydown", onFirstGesture);
+    window.removeEventListener("keydown", onKeyDown);
+    fixedTimers.forEach((t) => {
+      if (t) clearTimeout(t);
+    });
     audioEngine.dispose();
     app.renderer.off("resize", resize);
     retentionMeter.destroy();
