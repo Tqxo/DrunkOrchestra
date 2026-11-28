@@ -179,8 +179,8 @@ const scene = createScene(app);
 app.stage.addChild(scene);
 
 // Create generalized hand cursors for both hands (landmark 9 = middle finger MCP)
-const rightCursor = createRightHandCursor({ radius: 30, zIndex: 1000, landmarkIndex: 9, smoothing: 0.25 });
-const leftCursor = createLeftHandCursor({ radius: 30, zIndex: 1000, landmarkIndex: 9, smoothing: 0.25 });
+const rightCursor = createRightHandCursor({ radius: 30, zIndex: 1000, landmarkIndex: 9, smoothing: 0.3 });
+const leftCursor = createLeftHandCursor({ radius: 30, zIndex: 1000, landmarkIndex: 9, smoothing: 0.3 });
 
 app.stage.addChild(rightCursor, leftCursor);
 
