@@ -1,6 +1,15 @@
+@font-face {
+  font-family: "Geist Pixel";
+  src: url("./fonts/GeistPixel-Square.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
 body {
   margin: 0;
   padding: 0;
+  font-family: "Geist Pixel", monospace;
   color: rgba(255, 255, 255, 0.87);
   background-color: #000000;
 }
@@ -16,4 +25,5 @@ body {
 
 canvas {
   display: block;
+  image-rendering: pixelated;
 }

@@ -79,7 +79,7 @@ export class RetentionMeter extends Container {
 
     // Label
     const labelStyle = new TextStyle({
-      fontFamily: "Arial, sans-serif",
+      fontFamily: '"Geist Pixel", monospace',
       fontSize: 18,
       fontWeight: "bold",
       fill: 0xffffff,
@@ -93,7 +93,7 @@ export class RetentionMeter extends Container {
 
     // Value label
     const valueStyle = new TextStyle({
-      fontFamily: "Arial, sans-serif",
+      fontFamily: '"Geist Pixel", monospace',
       fontSize: 24,
       fontWeight: "bold",
       fill: 0x00ff88,
@@ -350,7 +350,7 @@ export class DebugSliders extends Container {
     // Label
     const labelText = new Text({
       text: label,
-      style: { fontFamily: "Arial", fontSize: 14, fontWeight: "bold", fill: 0xffffff, stroke: { color: 0x000000, width: 2 } }
+      style: { fontFamily: '"Geist Pixel", monospace', fontSize: 14, fontWeight: "bold", fill: 0xffffff, stroke: { color: 0x000000, width: 2 } }
     });
     labelText.anchor.set(0.5, 1);
     labelText.x = 100;
@@ -381,7 +381,7 @@ export class DebugSliders extends Container {
     // Value label
     const valueLabel = new Text({
       text: initialValue.toFixed(1),
-      style: { fontFamily: "Arial", fontSize: 16, fontWeight: "bold", fill: 0x00ff88, stroke: { color: 0x000000, width: 3 } }
+      style: { fontFamily: '"Geist Pixel", monospace', fontSize: 16, fontWeight: "bold", fill: 0x00ff88, stroke: { color: 0x000000, width: 3 } }
     });
     valueLabel.anchor.set(0.5, 0);
     valueLabel.x = 100;
@@ -487,7 +487,7 @@ export class GameOverScreen extends Container {
 
     // Title
     const titleStyle = new TextStyle({
-      fontFamily: "Arial, sans-serif",
+      fontFamily: '"Geist Pixel", monospace',
       fontSize: 72,
       fontWeight: "bold",
       fill: 0xff3333,
@@ -502,7 +502,7 @@ export class GameOverScreen extends Container {
 
     // Message
     const messageStyle = new TextStyle({
-      fontFamily: "Arial, sans-serif",
+      fontFamily: '"Geist Pixel", monospace',
       fontSize: 28,
       fill: 0xcccccc,
       stroke: { color: 0x000000, width: 3 },
@@ -529,7 +529,7 @@ export class GameOverScreen extends Container {
 
     const btnText = new Text({
       text: "RETRY",
-      style: { fontFamily: "Arial", fontSize: 28, fontWeight: "bold", fill: 0xffffff, stroke: { color: 0x000000, width: 2 } }
+      style: { fontFamily: '"Geist Pixel", monospace', fontSize: 28, fontWeight: "bold", fill: 0xffffff, stroke: { color: 0x000000, width: 2 } }
     });
     btnText.anchor.set(0.5);
     btnText.x = 120;

@@ -3,7 +3,11 @@
 import "@pixi/3d";
 // Registers the asset loader for sound files
 import "@pixi/sound";
-import { Application, Assets } from "pixi.js";
+import { Application, Assets, TextStyle, TextureStyle } from "pixi.js";
+
+const PIXEL_FONT_FAMILY = '"Geist Pixel", monospace';
+TextureStyle.defaultOptions.scaleMode = "nearest";
+TextStyle.defaultTextStyle.fontFamily = PIXEL_FONT_FAMILY;
 
 import { assets } from "./assets.ts";
 import { gameReady, initPlatform, setLoadingProgress } from "./platform.ts";
@@ -69,7 +73,7 @@ previewLabel.style.top = "4px";
 previewLabel.style.left = "16px";
 previewLabel.style.color = "rgba(255,255,255,0.7)";
 previewLabel.style.fontSize = "11px";
-previewLabel.style.fontFamily = "monospace";
+previewLabel.style.fontFamily = PIXEL_FONT_FAMILY;
 previewLabel.style.zIndex = "102";
 previewLabel.style.pointerEvents = "none";
 document.getElementById("pixi-container")!.appendChild(previewLabel);
@@ -162,12 +166,12 @@ function drawPreviewLandmarks(result: HandTrackingResult) {
       const wx = flipX(wrist.x) * w;
       const wy = wrist.y * h;
       ctx.fillStyle = "#fff";
-      ctx.font = "bold 12px sans-serif";
+      ctx.font = 'bold 11px "Geist Pixel", monospace';
       ctx.fillText(`${label} (${pose.handednessConfidence.toFixed(2)})`, wx + 8, wy - 8);
 
       // Draw extended finger count and gesture
       ctx.fillStyle = "#4ade80";
-      ctx.font = "11px sans-serif";
+      ctx.font = '10px "Geist Pixel", monospace';
       ctx.fillText(`Fingers: ${pose.extendedFingerCount}`, wx + 8, wy + 8);
 
       if (pose.gesture) {
@@ -178,7 +182,12 @@ function drawPreviewLandmarks(result: HandTrackingResult) {
   }
 }
 
-await Assets.load(assets, setLoadingProgress);
+await Promise.all([
+  Assets.load(assets, setLoadingProgress),
+  document.fonts.load('16px "Geist Pixel"'),
+  document.fonts.load('bold 16px "Geist Pixel"'),
+  document.fonts.ready,
+]);
 
 const scene = createScene(app);
 app.stage.addChild(scene);
