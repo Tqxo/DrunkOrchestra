@@ -13,6 +13,8 @@ export interface HandCursorOptions {
   zIndex?: number;
   /** Landmark index to track (default: 9 = middle finger MCP) */
   landmarkIndex?: number;
+  /** Smoothing factor (0 = no smoothing, 1 = max smoothing). Higher = smoother but more lag. */
+  smoothing?: number;
 }
 
 /**
@@ -21,6 +23,9 @@ export interface HandCursorOptions {
  */
 export class HandCursor extends Graphics {
   private options: Required<HandCursorOptions>;
+  private smoothedX: number = 0;
+  private smoothedY: number = 0;
+  private hasPosition: boolean = false;
 
   constructor(options: HandCursorOptions = {}) {
     super();
@@ -36,6 +41,7 @@ export class HandCursor extends Graphics {
       }),
       zIndex: options.zIndex ?? 1000,
       landmarkIndex: options.landmarkIndex ?? 9,
+      smoothing: options.smoothing ?? 0.15,
     };
 
     this.zIndex = this.options.zIndex;
@@ -55,24 +61,34 @@ export class HandCursor extends Graphics {
     screenHeight: number,
     flipX: boolean = false
   ): void {
+    // If no pose, keep current state (position, color, visibility) unchanged
     if (!pose || !pose.landmarks || pose.landmarks.length === 0) {
-      this.visible = false;
       return;
     }
 
     const idx = this.options.landmarkIndex;
     if (idx >= pose.landmarks.length) {
-      this.visible = false;
       return;
     }
 
     this.visible = true;
 
     const lm = pose.landmarks[idx];
-    const x = flipX ? (1 - lm.x) * screenWidth : lm.x * screenWidth;
-    const y = lm.y * screenHeight;
+    const targetX = flipX ? (1 - lm.x) * screenWidth : lm.x * screenWidth;
+    const targetY = lm.y * screenHeight;
 
-    this.position.set(x, y);
+    // Apply smoothing (lerp towards target)
+    const smoothing = this.options.smoothing;
+    if (!this.hasPosition) {
+      this.smoothedX = targetX;
+      this.smoothedY = targetY;
+      this.hasPosition = true;
+    } else {
+      this.smoothedX += (targetX - this.smoothedX) * smoothing;
+      this.smoothedY += (targetY - this.smoothedY) * smoothing;
+    }
+
+    this.position.set(this.smoothedX, this.smoothedY);
 
     const color = this.options.colorFn(pose.clench);
 
@@ -91,6 +107,11 @@ export class HandCursor extends Graphics {
   setOptions(options: Partial<HandCursorOptions>): void {
     this.options = { ...this.options, ...options };
     if (options.zIndex !== undefined) this.zIndex = options.zIndex;
+  }
+
+  /** Reset smoothing (call when hand reappears after being lost) */
+  resetSmoothing(): void {
+    this.hasPosition = false;
   }
 }
 

@@ -179,8 +179,8 @@ const scene = createScene(app);
 app.stage.addChild(scene);
 
 // Create generalized hand cursors for both hands (landmark 9 = middle finger MCP)
-const rightCursor = createRightHandCursor({ radius: 30, zIndex: 1000, landmarkIndex: 9 });
-const leftCursor = createLeftHandCursor({ radius: 30, zIndex: 1000, landmarkIndex: 9 });
+const rightCursor = createRightHandCursor({ radius: 30, zIndex: 1000, landmarkIndex: 9, smoothing: 0.25 });
+const leftCursor = createLeftHandCursor({ radius: 30, zIndex: 1000, landmarkIndex: 9, smoothing: 0.25 });
 
 app.stage.addChild(rightCursor, leftCursor);
 
@@ -189,9 +189,23 @@ app.stage.addChild(rightCursor, leftCursor);
 (window as any).rightCursor = rightCursor;
 (window as any).leftCursor = leftCursor;
 
+// Track previous hand state to reset smoothing on re-detection
+let prevRightHand: HandTrackingResult["rightHand"] = null;
+let prevLeftHand: HandTrackingResult["leftHand"] = null;
+
 // Hand tracking callback - update both cursors
 (window as any).onHandTrackingResult = (result: HandTrackingResult) => {
-  // Update right hand cursor (uses middle finger MCP, landmark 0)
+  // Reset smoothing when hand is newly detected
+  if (result.rightHand && !prevRightHand) {
+    rightCursor.resetSmoothing();
+  }
+  if (result.leftHand && !prevLeftHand) {
+    leftCursor.resetSmoothing();
+  }
+  prevRightHand = result.rightHand;
+  prevLeftHand = result.leftHand;
+
+  // Update right hand cursor (uses middle finger MCP, landmark 9)
   rightCursor.updateFromPose(result.rightHand, app.screen.width, app.screen.height, true);
 
   // Update left hand cursor
