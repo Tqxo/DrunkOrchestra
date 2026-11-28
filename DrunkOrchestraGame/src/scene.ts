@@ -1,8 +1,9 @@
 import { GlowFilter } from "pixi-filters";
 import { Container, Sprite, Assets, type Application, Text, TextStyle, Graphics, type Ticker } from "pixi.js";
+import gsap from "gsap";
 import * as Tone from "tone";
 import { RetentionMeter, DebugSliders, GameOverScreen } from "./retention.ts";
-import { OrchestraAudioEngine, type DriftParameter } from "./audioEngine.ts";
+import { OrchestraAudioEngine, type DriftParameter, type FixResult } from "./audioEngine.ts";
 
 const GESTURE_TO_PARAM: Record<string, DriftParameter> = {
   palm: "pitch",
@@ -460,15 +461,127 @@ export function createScene(app: Application): Container {
     });
   };
 
+  const BUBBLE_BORDER_COLOR = 0x111827;
+  const BUBBLE_SPARK_COLOR = 0xfde047;
+
+  const pickShoutPhrase = (fix: FixResult): string => {
+    if (fix.param === "tempo") {
+      return fix.direction === "high"
+        ? Math.random() < 0.5
+          ? "NOT QUITE MY TEMPO!"
+          : "SLOW DOWN!"
+        : Math.random() < 0.5
+          ? "NOT QUITE MY TEMPO!"
+          : "HURRY UP!";
+    }
+    if (fix.param === "pitch") {
+      return Math.random() < 0.5 ? "WRONG KEY, STUPID!" : "ARE YOU DEAF?";
+    }
+    return fix.direction === "low" ? "I CAN'T HEAR YOU!" : "QUIETEN DOWN!";
+  };
+
+  const spawnShoutBubble = (fix: FixResult) => {
+    const phrase = pickShoutPhrase(fix);
+
+    const bubble = new Container();
+    bubble.zIndex = 950;
+
+    const baseAngle = -0.06 - Math.random() * 0.08;
+    bubble.rotation = baseAngle;
+
+    const shoutText = new Text({
+      text: phrase,
+      style: new TextStyle({
+        fontFamily: '"Geist Pixel", monospace',
+        fontSize: 22,
+        fontWeight: "bold",
+        fill: 0x111827,
+        align: "center",
+        wordWrap: true,
+        wordWrapWidth: 250,
+      }),
+    });
+    shoutText.anchor.set(0.5);
+
+    const padX = 22;
+    const padY = 14;
+    const boxW = Math.max(170, shoutText.width + padX * 2);
+    const boxH = Math.max(54, shoutText.height + padY * 2);
+
+    // Position next to the top-left camera preview (which ends at x=256, y=196)
+    const x = 282 + boxW / 2 + Math.random() * 12;
+    const y = 78 + Math.random() * 42;
+    bubble.x = x;
+    bubble.y = y;
+
+    const bgShape = new Graphics();
+    // Drop shadow
+    bgShape.roundRect(-boxW / 2 + 5, -boxH / 2 + 6, boxW, boxH, 14);
+    bgShape.fill({ color: 0x000000, alpha: 0.55 });
+
+    // Speech bubble body
+    bgShape.roundRect(-boxW / 2, -boxH / 2, boxW, boxH, 14);
+    bgShape.fill({ color: 0xfffbeb, alpha: 0.98 });
+    bgShape.stroke({ width: 4, color: BUBBLE_BORDER_COLOR });
+
+    // Comic tail on the left edge pointing top-left toward the camera preview
+    bgShape.poly([
+      { x: -boxW / 2 + 2, y: -boxH * 0.05 },
+      { x: -boxW / 2 - 24, y: -boxH * 0.28 },
+      { x: -boxW / 2 + 2, y: boxH * 0.2 },
+    ]);
+    bgShape.fill({ color: 0xfffbeb, alpha: 0.98 });
+    bgShape.stroke({ width: 4, color: BUBBLE_BORDER_COLOR });
+
+    bubble.addChild(bgShape);
+    bubble.addChild(shoutText);
+
+    // Sparkle burst around the bubble
+    const sparks = new Graphics();
+    for (let s = 0; s < 8; s++) {
+      const a = (s / 8) * Math.PI * 2;
+      const r1 = Math.max(boxW, boxH) * 0.45;
+      const r2 = r1 + 14 + Math.random() * 12;
+      sparks.moveTo(Math.cos(a) * r1, Math.sin(a) * r1);
+      sparks.lineTo(Math.cos(a) * r2, Math.sin(a) * r2);
+    }
+    sparks.stroke({ width: 3, color: BUBBLE_SPARK_COLOR, alpha: 0.9 });
+    bubble.addChildAt(sparks, 0);
+
+    scene.addChild(bubble);
+
+    bubble.scale.set(0.2);
+    bubble.alpha = 0;
+
+    gsap
+      .timeline({
+        onComplete: () => {
+          if (!bubble.destroyed) {
+            bubble.destroy({ children: true });
+          }
+        },
+      })
+      .to(bubble, { alpha: 1, duration: 0.1 })
+      .to(bubble.scale, { x: 1.12, y: 1.12, duration: 0.16, ease: "back.out(2.5)" }, "<")
+      .to(bubble.scale, { x: 1, y: 1, duration: 0.1, ease: "power2.out" })
+      .to(bubble, { rotation: baseAngle + 0.04, duration: 0.12, yoyo: true, repeat: 1 }, "<")
+      .to(sparks, { alpha: 0, duration: 0.25 }, "<")
+      .to(sparks.scale, { x: 1.35, y: 1.35, duration: 0.25 }, "<")
+      .to(bubble, { alpha: 0, y: y - 18, duration: 0.28, ease: "power2.in" }, "+=0.75")
+      .to(bubble.scale, { x: 0.85, y: 0.85, duration: 0.28, ease: "power2.in" }, "<");
+  };
+
   const tryFixActiveSection = () => {
     if (retentionMeter.isGameOver()) return;
     const param = GESTURE_TO_PARAM[currentGesture];
     if (!param) return;
 
     const idx = currentSection - 1;
-    if (audioEngine.fixSectionIssue(idx, param)) {
+    const fixResult = audioEngine.fixSectionIssue(idx, param);
+    if (fixResult) {
       retentionMeter.setValue(retentionMeter.getValue() + 12);
       bounceGroup(idx, 1.3, 180);
+      spawnShoutBubble(fixResult);
 
       const badge = issueBadges[idx];
       if (badge) {

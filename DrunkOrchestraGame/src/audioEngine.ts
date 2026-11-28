@@ -44,6 +44,11 @@ export const DRIFT_STRENGTH = {
 
 export type DriftParameter = "pitch" | "tempo" | "volume";
 
+export interface FixResult {
+  param: DriftParameter;
+  direction: "high" | "low";
+}
+
 const MIN_PERCENT = 6.25;
 
 // --- Humanize -------------------------------------------------------------------
@@ -669,9 +674,18 @@ export class OrchestraAudioEngine {
     return chosen;
   }
 
-  public fixSectionIssue(sectionIndex: number, param: DriftParameter): boolean {
+  public fixSectionIssue(sectionIndex: number, param: DriftParameter): FixResult | null {
     const t = this.tracks[sectionIndex];
-    if (!t || !t.activeIssues.has(param)) return false;
+    if (!t || !t.activeIssues.has(param)) return null;
+
+    let direction: "high" | "low" = "high";
+    if (param === "pitch") {
+      direction = t.targetCents >= 0 ? "high" : "low";
+    } else if (param === "tempo") {
+      direction = t.targetFactor >= 1 ? "high" : "low";
+    } else {
+      direction = t.targetVolumeDriftDb >= 0 ? "high" : "low";
+    }
 
     t.activeIssues.delete(param);
     if (param === "pitch") {
@@ -688,7 +702,7 @@ export class OrchestraAudioEngine {
     }
 
     this.onIssueChange?.(sectionIndex, [...t.activeIssues]);
-    return true;
+    return { param, direction };
   }
 
   public setSectionTempo(sectionIndex: number, pct: number): void {
