@@ -3,264 +3,15 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Hand Tracking Demo - TypeScript</title>
-  <style>
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-    }
-
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-      background: #1a1a2e;
-      color: #eee;
-      min-height: 100vh;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      padding: 20px;
-    }
-
-    h1 {
-      margin-bottom: 10px;
-      font-size: 1.8rem;
-      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-      background-clip: text;
-    }
-
-    .subtitle {
-      color: #888;
-      margin-bottom: 20px;
-      font-size: 0.95rem;
-    }
-
-    .container {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 20px;
-      max-width: 1200px;
-      width: 100%;
-    }
-
-    @media (max-width: 900px) {
-      .container {
-        grid-template-columns: 1fr;
-      }
-    }
-
-    .panel {
-      background: #16213e;
-      border-radius: 12px;
-      padding: 20px;
-      border: 1px solid #2a2a4a;
-    }
-
-    .panel h2 {
-      font-size: 1.1rem;
-      margin-bottom: 15px;
-      color: #aaa;
-      font-weight: 500;
-    }
-
-    .video-wrapper {
-      position: relative;
-      width: 100%;
-      aspect-ratio: 4/3;
-      border-radius: 8px;
-      overflow: hidden;
-      background: #000;
-    }
-
-    video, canvas {
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-      transform: scaleX(-1);
-      display: block;
-    }
-
-    .canvas-overlay {
-      position: absolute;
-      top: 0;
-      left: 0;
-      width: 100%;
-      height: 100%;
-      pointer-events: none;
-    }
-
-    .status-panel {
-      display: flex;
-      flex-direction: column;
-      gap: 16px;
-    }
-
-    .status-item {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      padding: 12px 16px;
-      background: #0f1626;
-      border-radius: 8px;
-      border: 1px solid #2a2a4a;
-    }
-
-    .status-label {
-      color: #aaa;
-      font-size: 0.9rem;
-    }
-
-    .status-value {
-      font-weight: 600;
-      font-size: 1.1rem;
-    }
-
-    .status-value.open {
-      color: #4ade80;
-    }
-
-    .status-value.closed {
-      color: #f87171;
-    }
-
-    .status-value.detecting {
-      color: #fbbf24;
-    }
-
-    .finger-status {
-      display: grid;
-      grid-template-columns: repeat(5, 1fr);
-      gap: 8px;
-      margin-top: 16px;
-    }
-
-    .finger {
-      text-align: center;
-      padding: 10px;
-      background: #0f1626;
-      border-radius: 8px;
-      border: 1px solid #2a2a4a;
-    }
-
-    .finger-name {
-      font-size: 0.7rem;
-      color: #888;
-      text-transform: uppercase;
-      letter-spacing: 0.5px;
-    }
-
-    .finger-state {
-      font-size: 1.2rem;
-      font-weight: 600;
-      margin-top: 4px;
-    }
-
-    .finger-state.open {
-      color: #4ade80;
-    }
-
-    .finger-state.closed {
-      color: #f87171;
-    }
-
-    .confidence-bar {
-      height: 6px;
-      background: #0f1626;
-      border-radius: 3px;
-      overflow: hidden;
-      margin-top: 8px;
-    }
-
-    .confidence-fill {
-      height: 100%;
-      border-radius: 3px;
-      transition: width 0.1s ease;
-      background: linear-gradient(90deg, #667eea, #764ba2);
-    }
-
-    .loading {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      height: 300px;
-      gap: 16px;
-    }
-
-    .spinner {
-      width: 40px;
-      height: 40px;
-      border: 3px solid #2a2a4a;
-      border-top-color: #667eea;
-      border-radius: 50%;
-      animation: spin 1s linear infinite;
-    }
-
-    @keyframes spin {
-      to { transform: rotate(360deg); }
-    }
-
-    .error {
-      color: #f87171;
-      text-align: center;
-      padding: 20px;
-      display: none;
-    }
-
-    .error.visible {
-      display: block;
-    }
-
-    .permission-prompt {
-      background: #2a2a4a;
-      border: 1px solid #444;
-      border-radius: 8px;
-      padding: 20px;
-      text-align: center;
-      margin-top: 20px;
-    }
-
-    .permission-prompt button {
-      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-      border: none;
-      color: white;
-      padding: 12px 24px;
-      border-radius: 6px;
-      font-size: 1rem;
-      cursor: pointer;
-      margin-top: 12px;
-      transition: opacity 0.2s;
-    }
-
-    .permission-prompt button:hover {
-      opacity: 0.9;
-    }
-
-    .permission-prompt button:disabled {
-      opacity: 0.6;
-      cursor: not-allowed;
-    }
-
-    .info {
-      font-size: 0.8rem;
-      color: #666;
-      margin-top: 20px;
-      text-align: center;
-      max-width: 800px;
-    }
-
-    .hidden {
-      display: none !important;
-    }
-  </style>
+  <title>Hand Tracking Demo - Clench, Roll & Yaw</title>
+  <link rel="stylesheet" href="hand-tracking-demo.css">
 </head>
 <body>
   <h1>Hand Tracking Demo</h1>
-  <p class="subtitle">Right hand open/close detection using MediaPipe (TypeScript)</p>
+  <p class="subtitle">Clench, Wrist Roll & Yaw detection for both hands using MediaPipe</p>
 
   <div class="container">
+    <!-- Camera Panel -->
     <div class="panel">
       <h2>Camera Feed</h2>
       <div class="video-wrapper">
@@ -268,272 +19,118 @@
         <canvas id="overlay" class="canvas-overlay hidden"></canvas>
         <div id="loading" class="loading">
           <div class="spinner"></div>
-          <span id="loading-text">Initializing...</span>
+          <span id="loading-text">Requesting camera access...</span>
         </div>
         <div id="error" class="error"></div>
         <div id="permission-prompt" class="permission-prompt hidden">
           <p>Camera access is required for hand tracking.</p>
           <p id="permission-message">Click the button below to grant permission.</p>
           <button id="permission-btn" disabled>Request Camera Access</button>
+          <button id="reset-camera-btn" class="secondary hidden">Reset Camera & Re-request</button>
+        </div>
+        <div id="permission-info" class="permission-prompt" style="background: #1a3a5c; border-color: #3a6ea5;">
+          <p><strong>Permission already granted?</strong> The browser remembers your choice.</p>
+          <p>To test the permission prompt:</p>
+          <ul style="text-align: left; max-width: 400px; margin: 10px auto;">
+            <li>Chrome: Click 🔒 lock icon → Camera → "Reset permission"</li>
+            <li>Firefox: Click shield icon → Permissions → Camera → Remove</li>
+            <li>Or open in <strong>Incognito/Private window</strong></li>
+          </ul>
+          <button id="reset-camera-btn-visible" class="secondary">Reset Camera (Force Re-request)</button>
         </div>
       </div>
     </div>
 
+    <!-- Data Panel -->
     <div class="panel">
-      <h2>Detection Status</h2>
+      <h2>Hand Data</h2>
+      <div class="hands-grid">
+        <!-- Left Hand (User's Right) -->
+        <div class="hand-card" id="left-hand-card">
+          <div class="hand-header">
+            <span class="hand-label left">LEFT HAND (Your Right)</span>
+            <span id="left-confidence" class="confidence-badge">—</span>
+          </div>
+          <div class="metric-row">
+            <div class="metric">
+              <span class="metric-label">Clench</span>
+              <div class="metric-bar">
+                <div id="left-clench-bar" class="metric-fill"></div>
+              </div>
+              <span id="left-clench-value" class="metric-value">0%</span>
+            </div>
+            <div class="metric">
+              <span class="metric-label">Wrist Roll</span>
+              <div class="metric-bar">
+                <div id="left-roll-bar" class="metric-fill"></div>
+              </div>
+              <span id="left-roll-value" class="metric-value">0°</span>
+            </div>
+            <div class="metric">
+              <span class="metric-label">Wrist Yaw</span>
+              <div class="metric-bar">
+                <div id="left-yaw-bar" class="metric-fill"></div>
+              </div>
+              <span id="left-yaw-value" class="metric-value">0°</span>
+            </div>
+          </div>
+          <div class="fingers-grid" id="left-fingers"></div>
+          <div class="vectors" id="left-vectors"></div>
+        </div>
+
+        <!-- Right Hand (User's Left) -->
+        <div class="hand-card" id="right-hand-card">
+          <div class="hand-header">
+            <span class="hand-label right">RIGHT HAND (Your Left)</span>
+            <span id="right-confidence" class="confidence-badge">—</span>
+          </div>
+          <div class="metric-row">
+            <div class="metric">
+              <span class="metric-label">Clench</span>
+              <div class="metric-bar">
+                <div id="right-clench-bar" class="metric-fill"></div>
+              </div>
+              <span id="right-clench-value" class="metric-value">0%</span>
+            </div>
+            <div class="metric">
+              <span class="metric-label">Wrist Roll</span>
+              <div class="metric-bar">
+                <div id="right-roll-bar" class="metric-fill"></div>
+              </div>
+              <span id="right-roll-value" class="metric-value">0°</span>
+            </div>
+            <div class="metric">
+              <span class="metric-label">Wrist Yaw</span>
+              <div class="metric-bar">
+                <div id="right-yaw-bar" class="metric-fill"></div>
+              </div>
+              <span id="right-yaw-value" class="metric-value">0°</span>
+            </div>
+          </div>
+          <div class="fingers-grid" id="right-fingers"></div>
+          <div class="vectors" id="right-vectors"></div>
+        </div>
+      </div>
+
       <div class="status-panel">
         <div class="status-item">
-          <span class="status-label">Right Hand</span>
-          <span id="hand-status" class="status-value detecting">Waiting...</span>
-        </div>
-        <div class="status-item">
-          <span class="status-label">Hand State</span>
-          <span id="hand-state" class="status-value detecting">—</span>
-        </div>
-        <div class="status-item">
-          <span class="status-label">Confidence</span>
-          <span id="confidence" class="status-value">—</span>
+          <span class="status-label">Camera</span>
+          <span id="camera-status" class="status-value detecting">Connecting...</span>
         </div>
         <div class="status-item">
           <span class="status-label">FPS</span>
           <span id="fps" class="status-value">—</span>
         </div>
       </div>
-
-      <div class="finger-status" id="finger-status">
-        <div class="finger">
-          <div class="finger-name">Thumb</div>
-          <div id="finger-thumb" class="finger-state">—</div>
-        </div>
-        <div class="finger">
-          <div class="finger-name">Index</div>
-          <div id="finger-index" class="finger-state">—</div>
-        </div>
-        <div class="finger">
-          <div class="finger-name">Middle</div>
-          <div id="finger-middle" class="finger-state">—</div>
-        </div>
-        <div class="finger">
-          <div class="finger-name">Ring</div>
-          <div id="finger-ring" class="finger-state">—</div>
-        </div>
-        <div class="finger">
-          <div class="finger-name">Pinky</div>
-          <div id="finger-pinky" class="finger-state">—</div>
-        </div>
-      </div>
-
-      <div class="confidence-bar">
-        <div id="confidence-fill" class="confidence-fill" style="width: 0%"></div>
-      </div>
     </div>
   </div>
 
   <p class="info">
-    Show your right hand to the camera. The system detects hand landmarks and determines if each finger is extended (open) or curled (closed).
-    A hand is considered "open" when 4+ fingers are extended, and "closed" when 3+ fingers are curled.
+    Show both hands to the camera. <strong>Clench</strong>: 0% = open, 100% = fist.<br>
+    <strong>Wrist Roll</strong>: rotation around forearm axis (thumb up = positive).<br>
+    <strong>Wrist Yaw</strong>: wrist bent back (palm up) = positive, bent forward = negative.
   </p>
 
-  <script type="module">
-    import { createHandTracker, HandTrackingResult } from '/src/handTracking.ts';
-
-    // DOM elements
-    const video = document.getElementById('video') as HTMLVideoElement;
-    const overlay = document.getElementById('overlay') as HTMLCanvasElement;
-    const loading = document.getElementById('loading');
-    const loadingText = document.getElementById('loading-text');
-    const errorDiv = document.getElementById('error');
-    const permissionPrompt = document.getElementById('permission-prompt');
-    const permissionMessage = document.getElementById('permission-message');
-    const permissionBtn = document.getElementById('permission-btn') as HTMLButtonElement;
-
-    const handStatus = document.getElementById('hand-status');
-    const handState = document.getElementById('hand-state');
-    const confidenceEl = document.getElementById('confidence');
-    const fpsEl = document.getElementById('fps');
-    const confidenceFill = document.getElementById('confidence-fill');
-    const fingerElements = {
-      thumb: document.getElementById('finger-thumb') as HTMLElement,
-      index: document.getElementById('finger-index') as HTMLElement,
-      middle: document.getElementById('finger-middle') as HTMLElement,
-      ring: document.getElementById('finger-ring') as HTMLElement,
-      pinky: document.getElementById('finger-pinky') as HTMLElement,
-    };
-
-    let tracker: Awaited<ReturnType<typeof createHandTracker>> | null = null;
-    let fpsInterval: number | null = null;
-
-    function showError(message: string): void {
-      errorDiv.textContent = message;
-      errorDiv.classList.add('visible');
-      loading.style.display = 'none';
-    }
-
-    function hideError(): void {
-      errorDiv.classList.remove('visible');
-    }
-
-    function showPermissionPrompt(message: string): void {
-      permissionMessage.textContent = message;
-      permissionPrompt.classList.remove('hidden');
-      loading.style.display = 'none';
-      permissionBtn.disabled = false;
-    }
-
-    function hidePermissionPrompt(): void {
-      permissionPrompt.classList.add('hidden');
-    }
-
-    function updateUI(result: HandTrackingResult): void {
-      // Update finger indicators
-      for (const [name, el] of Object.entries(fingerElements)) {
-        const isOpen = result.fingerStates[name as keyof typeof result.fingerStates];
-        el.textContent = isOpen ? 'OPEN' : 'CLOSED';
-        el.className = 'finger-state ' + (isOpen ? 'open' : 'closed');
-      }
-
-      // Update hand state
-      handState.textContent = result.handState.toUpperCase();
-      handState.className = 'status-value ' +
-        (result.handState === 'open' ? 'open' :
-         result.handState === 'closed' ? 'closed' : 'detecting');
-
-      // Update confidence
-      const confPercent = (result.confidence * 100).toFixed(1);
-      confidenceEl.textContent = `${confPercent}%`;
-      confidenceFill.style.width = `${confPercent}%`;
-
-      // Update hand detection status
-      handStatus.textContent = 'DETECTED';
-      handStatus.className = 'status-value open';
-    }
-
-    function updateFPS(): void {
-      if (tracker) {
-        const fps = tracker.getFPS();
-        fpsEl.textContent = fps.toFixed(1);
-      }
-    }
-
-    function clearUI(): void {
-      handStatus.textContent = 'NOT DETECTED';
-      handStatus.className = 'status-value detecting';
-      handState.textContent = '—';
-      handState.className = 'status-value detecting';
-      confidenceEl.textContent = '—';
-      confidenceFill.style.width = '0%';
-      for (const el of Object.values(fingerElements)) {
-        el.textContent = '—';
-        el.className = 'finger-state';
-      }
-    }
-
-    async function init(): Promise<void> {
-      hideError();
-      hidePermissionPrompt();
-      loading.style.display = 'flex';
-      loadingText.textContent = 'Requesting camera access...';
-
-      try {
-        tracker = await createHandTracker({
-          videoElement: video,
-          canvasElement: overlay,
-          onResult: (result) => {
-            // Video should already be visible from onVideoReady
-            loading.style.display = 'none';
-            updateUI(result);
-          },
-          onError: (error) => {
-            console.error('Hand tracker error:', error);
-            if (error.message.includes('permission') || error.message.includes('denied')) {
-              showPermissionPrompt(error.message);
-            } else {
-              showError(error.message);
-            }
-          },
-          onVideoReady: () => {
-            // Called when camera stream is attached and playing
-            video.classList.remove('hidden');
-            overlay.classList.remove('hidden');
-            loadingText.textContent = 'Loading MediaPipe model...';
-          }
-        });
-
-        // Start FPS updates
-        fpsInterval = window.setInterval(updateFPS, 500);
-
-      } catch (error) {
-        console.error('Initialization failed:', error);
-        const message = error instanceof Error ? error.message : 'Failed to initialize hand tracking';
-        if (message.includes('permission') || message.includes('denied')) {
-          showPermissionPrompt(message);
-        } else {
-          showError(message);
-        }
-      }
-    }
-
-    // Permission button handler
-    permissionBtn.addEventListener('click', async () => {
-      permissionBtn.disabled = true;
-      permissionBtn.textContent = 'Requesting...';
-      loading.style.display = 'flex';
-      loadingText.textContent = 'Requesting camera access...';
-      hidePermissionPrompt();
-
-      try {
-        if (tracker) {
-          tracker.dispose();
-        }
-        tracker = await createHandTracker({
-          videoElement: video,
-          canvasElement: overlay,
-          onResult: (result) => {
-            video.classList.remove('hidden');
-            overlay.classList.remove('hidden');
-            loading.style.display = 'none';
-            updateUI(result);
-          },
-          onError: (error) => {
-            console.error('Hand tracker error:', error);
-            if (error.message.includes('permission') || error.message.includes('denied')) {
-              showPermissionPrompt(error.message);
-            } else {
-              showError(error.message);
-            }
-          },
-          onPermissionChange: (granted) => {
-            if (granted) {
-              hidePermissionPrompt();
-              video.classList.remove('hidden');
-              overlay.classList.remove('hidden');
-              loading.style.display = 'none';
-            }
-          }
-        });
-      } catch (error) {
-        const message = error instanceof Error ? error.message : 'Failed to initialize';
-        showPermissionPrompt(message);
-        loading.style.display = 'none';
-      }
-    });
-
-    // Handle page unload
-    window.addEventListener('beforeunload', () => {
-      if (tracker) tracker.dispose();
-      if (fpsInterval) clearInterval(fpsInterval);
-    });
-
-    // Handle window resize
-    window.addEventListener('resize', () => {
-      if (video.videoWidth > 0) {
-        overlay.width = video.videoWidth;
-        overlay.height = video.videoHeight;
-      }
-    });
-
-    // Start initialization
-    init();
-  </script>
+  <script type="module" src="hand-tracking-demo.js"></script>
 </body>
 </html>

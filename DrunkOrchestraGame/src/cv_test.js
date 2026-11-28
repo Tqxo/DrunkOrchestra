@@ -12,4 +12,4 @@ const handLandmarker = await HandLandmarker.createFromOptions(vision, {
 print("hello");
 // Synchronous single-frame call (stateless across images)
 const image = document.getElementById("image");
-const result = handLandmarker.detect(image);
+const _result = handLandmarker.detect(image);

@@ -1,12 +1,22 @@
-import { FilesetResolver, HandLandmarker, HandLandmarkerResult } from '@mediapipe/tasks-vision';
+import { FilesetResolver, HandLandmarker, type HandLandmarkerResult, type NormalizedLandmark } from '@mediapipe/tasks-vision';
 
-// Finger landmark indices for MediaPipe hand model
-// Landmarks: 0=wrist, 1-4=thumb, 5-8=index, 9-12=middle, 13-16=ring, 17-20=pinky
-const FINGER_TIPS = [4, 8, 12, 16, 20]; // thumb, index, middle, ring, pinky tips
-const FINGER_PIPS = [3, 6, 10, 14, 18]; // thumb IP, index PIP, middle PIP, ring PIP, pinky PIP
+// MediaPipe hand landmark indices
+// 0=wrist, 1-4=thumb, 5-8=index, 9-12=middle, 13-16=ring, 17-20=pinky
+const FINGER_TIPS = [4, 8, 12, 16, 20];
+const FINGER_PIPS = [3, 6, 10, 14, 18];
 const FINGER_NAMES = ['thumb', 'index', 'middle', 'ring', 'pinky'] as const;
 
+const HAND_CONNECTIONS = [
+  [0, 1], [1, 2], [2, 3], [3, 4],      // thumb
+  [0, 5], [5, 6], [6, 7], [7, 8],      // index
+  [5, 9], [9, 10], [10, 11], [11, 12], // middle
+  [9, 13], [13, 14], [14, 15], [15, 16], // ring
+  [13, 17], [17, 18], [18, 19], [19, 20], // pinky
+  [0, 17]                               // wrist to pinky base
+];
+
 export type FingerName = typeof FINGER_NAMES[number];
+export type Handedness = 'Left' | 'Right';
 
 export interface FingerStates {
   thumb: boolean;
@@ -16,50 +26,127 @@ export interface FingerStates {
   pinky: boolean;
 }
 
-export type HandState = 'open' | 'closed' | 'partial';
-
-export interface HandTrackingResult {
-  fingerStates: FingerStates;
-  handState: HandState;
-  confidence: number;
-  handedness: 'Right' | 'Left';
-  landmarks: NormalizedLandmark[];
-}
-
-export interface NormalizedLandmark {
+export interface Landmark {
   x: number;
   y: number;
   z: number;
+  visibility?: number;
+  presence?: number;
+}
+
+export interface HandPose {
+  // Finger states (true = extended/open, false = curled/closed)
+  fingers: FingerStates;
+
+  // Overall clench: 0 = fully open, 1 = fully closed
+  clench: number;
+
+  // Wrist orientation in degrees
+  // Roll: rotation around wrist-forward axis (-180 to 180, positive = thumb up)
+  wristRoll: number;
+  // Yaw: rotation up/down (-90 to 90, positive = wrist bent back)
+  wristYaw: number;
+
+  // Raw wrist direction vector (normalized)
+  wristDirection: { x: number; y: number; z: number };
+
+  // Palm normal vector (pointing out of palm)
+  palmNormal: { x: number; y: number; z: number };
+
+  // Confidence of handedness classification
+  handednessConfidence: number;
+
+  // Raw landmarks
+  landmarks: Landmark[];
+
+  // Timestamp
+  timestamp: number;
+}
+
+export interface HandTrackingResult {
+  leftHand: HandPose | null;
+  rightHand: HandPose | null;
+  timestamp: number;
 }
 
 export interface HandTrackingConfig {
   videoElement: HTMLVideoElement;
-  canvasElement: HTMLCanvasElement;
+  canvasElement?: HTMLCanvasElement;
   onResult?: (result: HandTrackingResult) => void;
+  onNoHands?: () => void;
   onError?: (error: Error) => void;
   onPermissionChange?: (granted: boolean) => void;
   onVideoReady?: () => void;
+  // Smoothing factor for pose (0 = no smoothing, 1 = max smoothing)
+  smoothing?: number;
 }
 
-const HAND_CONNECTIONS = [
-  [0, 1], [1, 2], [2, 3], [3, 4], // thumb
-  [0, 5], [5, 6], [6, 7], [7, 8], // index
-  [5, 9], [9, 10], [10, 11], [11, 12], // middle
-  [9, 13], [13, 14], [14, 15], [15, 16], // ring
-  [13, 17], [17, 18], [18, 19], [19, 20], // pinky
-  [0, 17] // wrist to pinky base
-];
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+function lerpVec(a: {x: number; y: number; z: number}, b: {x: number; y: number; z: number}, t: number): {x: number; y: number; z: number} {
+  return {
+    x: lerp(a.x, b.x, t),
+    y: lerp(a.y, b.y, t),
+    z: lerp(a.z, b.z, t)
+  };
+}
+
+function vecLength(v: {x: number; y: number; z: number}): number {
+  return Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+}
+
+function vecNormalize(v: {x: number; y: number; z: number}): {x: number; y: number; z: number} {
+  const len = vecLength(v);
+  if (len === 0) return { x: 0, y: 0, z: 0 };
+  return { x: v.x / len, y: v.y / len, z: v.z / len };
+}
+
+function vecSub(a: {x: number; y: number; z: number}, b: {x: number; y: number; z: number}): {x: number; y: number; z: number} {
+  return { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z };
+}
+
+function vecCross(a: {x: number; y: number; z: number}, b: {x: number; y: number; z: number}): {x: number; y: number; z: number} {
+  return {
+    x: a.y * b.z - a.z * b.y,
+    y: a.z * b.x - a.x * b.z,
+    z: a.x * b.y - a.y * b.x
+  };
+}
+
+function vecDot(a: {x: number; y: number; z: number}, b: {x: number; y: number; z: number}): number {
+  return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+function angleBetween(v1: {x: number; y: number; z: number}, v2: {x: number; y: number; z: number}): number {
+  const dot = vecDot(vecNormalize(v1), vecNormalize(v2));
+  return Math.acos(Math.max(-1, Math.min(1, dot))) * 180 / Math.PI;
+}
 
 export class HandTracker {
   private handLandmarker: HandLandmarker | null = null;
-  private config: HandTrackingConfig;
+  private config: Required<HandTrackingConfig>;
   private animationFrameId: number | null = null;
-  private lastFrameTime = performance.now();
   private isRunning = false;
   private videoReady = false;
+  private currentStream: MediaStream | null = null;
+
+  // Smoothing state
+  private prevLeftPose: HandPose | null = null;
+  private prevRightPose: HandPose | null = null;
 
   constructor(config: HandTrackingConfig) {
-    this.config = config;
+    this.config = {
+      videoElement: config.videoElement,
+      canvasElement: config.canvasElement || document.createElement('canvas'),
+      onResult: config.onResult || (() => {}),
+      onNoHands: config.onNoHands || (() => {}),
+      onError: config.onError || (() => {}),
+      onPermissionChange: config.onPermissionChange || (() => {}),
+      onVideoReady: config.onVideoReady || (() => {}),
+      smoothing: config.smoothing ?? 0.3
+    };
     this.setupVideoListeners();
   }
 
@@ -89,10 +176,8 @@ export class HandTracker {
 
   async initialize(): Promise<void> {
     try {
-      // Request camera permission first
-      await this.requestCameraPermission();
+      this.currentStream = await this.requestCameraPermission();
 
-      // Load MediaPipe HandLandmarker
       const vision = await FilesetResolver.forVisionTasks(
         'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/wasm'
       );
@@ -132,7 +217,6 @@ export class HandTracker {
       await this.config.videoElement.play();
       return stream;
     } catch (error) {
-      // Provide specific error messages for common permission issues
       if (error instanceof DOMException) {
         switch (error.name) {
           case 'NotAllowedError':
@@ -153,7 +237,6 @@ export class HandTracker {
 
   startDetectionLoop(): void {
     if (this.isRunning || !this.handLandmarker || !this.videoReady) return;
-
     this.isRunning = true;
     this.detectLoop();
   }
@@ -174,8 +257,6 @@ export class HandTracker {
       return;
     }
 
-    this.updateFPS();
-
     try {
       const results = this.handLandmarker.detectForVideo(this.config.videoElement, performance.now());
       this.processResults(results);
@@ -191,43 +272,131 @@ export class HandTracker {
 
     if (landmarks.length === 0) {
       this.clearOverlay();
+      this.config.onNoHands?.();
+      this.prevLeftPose = null;
+      this.prevRightPose = null;
       return;
     }
 
-    // Find right hand (from camera perspective)
-    let rightHandIndex = -1;
+    let leftHandedness = null;
+    let rightHandedness = null;
+    let leftHandLandmarks = null;
+    let rightHandLandmarks = null;
+
+    // Separate left and right hands
     for (let i = 0; i < handedness.length; i++) {
-      if (handedness[i][0].categoryName === 'Right') {
-        rightHandIndex = i;
-        break;
+      const h = handedness[i][0];
+      if (h.categoryName === 'Left') {
+        leftHandLandmarks = landmarks[i];
+        leftHandedness = handedness[i];
+      } else if (h.categoryName === 'Right') {
+        rightHandLandmarks = landmarks[i];
+        rightHandedness = handedness[i];
       }
     }
 
-    if (rightHandIndex === -1) {
-      this.clearOverlay();
-      return;
-    }
+    // Process each hand
+    const leftPose = leftHandLandmarks ? this.computeHandPose(leftHandLandmarks, leftHandedness!, true) : null;
+    const rightPose = rightHandLandmarks ? this.computeHandPose(rightHandLandmarks, rightHandedness!, false) : null;
 
-    const handLandmarks = landmarks[rightHandIndex];
-    const handHandedness = handedness[rightHandIndex];
-    const confidence = handHandedness[0].score;
+    // Apply smoothing
+    const smoothedLeft = leftPose ? this.smoothPose(this.prevLeftPose, leftPose) : null;
+    const smoothedRight = rightPose ? this.smoothPose(this.prevRightPose, rightPose) : null;
 
-    const fingerStates = this.getFingerStates(handLandmarks, true);
-    const handState = this.getOverallHandState(fingerStates);
+    this.prevLeftPose = smoothedLeft;
+    this.prevRightPose = smoothedRight;
 
     const result: HandTrackingResult = {
-      fingerStates,
-      handState,
-      confidence,
-      handedness: 'Right',
-      landmarks: handLandmarks.map(lm => ({ x: lm.x, y: lm.y, z: lm.z }))
+      leftHand: smoothedLeft,
+      rightHand: smoothedRight,
+      timestamp: performance.now()
     };
 
-    this.drawLandmarks(handLandmarks, handHandedness, true);
+    this.drawLandmarks(landmarks, handedness);
     this.config.onResult?.(result);
   }
 
-  private getFingerStates(landmarks: NormalizedLandmark[], isRight: boolean): FingerStates {
+  private smoothPose(prev: HandPose | null, current: HandPose): HandPose {
+    if (!prev) return current;
+
+    const t = this.config.smoothing;
+    return {
+      ...current,
+      clench: lerp(prev.clench, current.clench, t),
+      wristRoll: lerp(prev.wristRoll, current.wristRoll, t),
+      wristYaw: lerp(prev.wristYaw, current.wristYaw, t),
+      wristDirection: lerpVec(prev.wristDirection, current.wristDirection, t),
+      palmNormal: lerpVec(prev.palmNormal, current.palmNormal, t),
+      fingers: {
+        thumb: current.fingers.thumb,
+        index: current.fingers.index,
+        middle: current.fingers.middle,
+        ring: current.fingers.ring,
+        pinky: current.fingers.pinky
+      }
+    };
+  }
+
+  /**
+   * Compute complete hand pose from landmarks
+   */
+  private computeHandPose(
+    landmarks: NormalizedLandmark[],
+    handedness: HandLandmarkerResult['handedness'][0],
+    isLeft: boolean
+  ): HandPose {
+    // Finger extension states
+    const fingers = this.getFingerStates(landmarks, !isLeft); // MediaPipe: Left hand in camera = user's right
+
+    // Overall clench (0 = open, 1 = closed)
+    const extendedCount = Object.values(fingers).filter(v => v).length;
+    const clench = 1 - extendedCount / 5;
+
+    // Wrist direction: from wrist (0) to middle finger MCP (9)
+    const wrist = landmarks[0];
+    const middleMcp = landmarks[9];
+    const wristDirection = vecNormalize(vecSub(middleMcp, wrist));
+
+    // Palm normal: cross product of index MCP->pinky MCP and wrist->middle MCP
+    const indexMcp = landmarks[5];
+    const pinkyMcp = landmarks[17];
+    const palmX = vecNormalize(vecSub(pinkyMcp, indexMcp)); // Points from index to pinky
+    const palmNormal = vecNormalize(vecCross(palmX, wristDirection));
+
+    // Wrist roll: angle between palm X axis and horizontal plane
+    // Project palmX onto horizontal plane (y=0)
+    const palmXHorizontal = vecNormalize({ x: palmX.x, y: 0, z: palmX.z });
+    const rollAngle = angleBetween(palmXHorizontal, { x: 1, y: 0, z: 0 });
+    // Determine sign: if palm normal Y is positive (pointing up), roll is positive (thumb up)
+    const wristRoll = palmNormal.y > 0 ? rollAngle : -rollAngle;
+
+    // Wrist yaw: angle between wrist direction and horizontal plane
+    // Positive = wrist bent back (palm facing up), negative = wrist bent forward
+    const wristDirHorizontal = vecNormalize({ x: wristDirection.x, y: 0, z: wristDirection.z });
+    const yawAngle = angleBetween(wristDirection, wristDirHorizontal);
+    const wristYaw = wristDirection.y > 0 ? yawAngle : -yawAngle;
+
+    return {
+      fingers,
+      clench,
+      wristRoll,
+      wristYaw,
+      wristDirection,
+      palmNormal,
+      handednessConfidence: handedness[0].score,
+      landmarks: landmarks.map(lm => ({ x: lm.x, y: lm.y, z: lm.z, visibility: lm.visibility, presence: lm.presence })),
+      timestamp: performance.now()
+    };
+  }
+
+  /**
+   * Determine if each finger is extended
+   * Uses raw MediaPipe coordinates (not mirrored)
+   * For right hand (camera view): thumb extended = tip.x > pip.x
+   * For left hand (camera view): thumb extended = tip.x < pip.x
+   * Other fingers: extended = tip.y < pip.y (tip higher than PIP)
+   */
+  private getFingerStates(landmarks: NormalizedLandmark[], isRightHand: boolean): FingerStates {
     const states: Partial<FingerStates> = {};
 
     for (let i = 0; i < 5; i++) {
@@ -238,10 +407,10 @@ export class HandTracker {
       let isExtended: boolean;
 
       if (i === 0) { // Thumb
-        // In RAW camera coordinates (not mirrored):
-        // Right hand: thumb extended = tip.x > pip.x (tip further right)
-        // Left hand: thumb extended = tip.x < pip.x (tip further left)
-        isExtended = isRight ? tip.x > pip.x : tip.x < pip.x;
+        // In RAW camera coordinates:
+        // Right hand (user's left): thumb extended = tip.x > pip.x
+        // Left hand (user's right): thumb extended = tip.x < pip.x
+        isExtended = isRightHand ? tip.x > pip.x : tip.x < pip.x;
       } else {
         // Other fingers: extended = tip higher (smaller Y) than PIP
         isExtended = tip.y < pip.y;
@@ -253,18 +422,7 @@ export class HandTracker {
     return states as FingerStates;
   }
 
-  private getOverallHandState(fingerStates: FingerStates): HandState {
-    const extendedCount = Object.values(fingerStates).filter(v => v).length;
-    if (extendedCount >= 4) return 'open';
-    if (extendedCount <= 1) return 'closed';
-    return 'partial';
-  }
-
-  private drawLandmarks(
-    landmarks: NormalizedLandmark[],
-    handedness: HandLandmarkerResult['handedness'][0],
-    isRight: boolean
-  ): void {
+  private drawLandmarks(landmarksArray: NormalizedLandmark[][], handedness: HandLandmarkerResult['handedness']): void {
     const { canvasElement } = this.config;
     const ctx = canvasElement.getContext('2d');
     if (!ctx) return;
@@ -278,40 +436,46 @@ export class HandTracker {
     ctx.translate(w, 0);
     ctx.scale(-1, 1);
 
-    // Draw connections
-    ctx.strokeStyle = '#667eea';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    for (const [a, b] of HAND_CONNECTIONS) {
-      const pa = landmarks[a];
-      const pb = landmarks[b];
-      ctx.moveTo(pa.x * w, pa.y * h);
-      ctx.lineTo(pb.x * w, pb.y * h);
-    }
-    ctx.stroke();
+    // Draw each hand
+    for (let i = 0; i < landmarksArray.length; i++) {
+      const landmarks = landmarksArray[i];
+      const handType = handedness[i]?.[0]?.categoryName || 'Unknown';
+      const color = handType === 'Right' ? '#667eea' : '#f87171';
 
-    // Draw landmarks
-    ctx.fillStyle = '#4ade80';
-    for (const lm of landmarks) {
+      // Draw connections
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(lm.x * w, lm.y * h, 4, 0, Math.PI * 2);
-      ctx.fill();
-    }
+      for (const [a, b] of HAND_CONNECTIONS) {
+        const pa = landmarks[a];
+        const pb = landmarks[b];
+        ctx.moveTo(pa.x * w, pa.y * h);
+        ctx.lineTo(pb.x * w, pb.y * h);
+      }
+      ctx.stroke();
 
-    // Highlight finger tips
-    ctx.fillStyle = '#fbbf24';
-    for (const tipIdx of FINGER_TIPS) {
-      const lm = landmarks[tipIdx];
-      ctx.beginPath();
-      ctx.arc(lm.x * w, lm.y * h, 6, 0, Math.PI * 2);
-      ctx.fill();
-    }
+      // Draw landmarks
+      ctx.fillStyle = handType === 'Right' ? '#4ade80' : '#fca5a5';
+      for (const lm of landmarks) {
+        ctx.beginPath();
+        ctx.arc(lm.x * w, lm.y * h, 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
 
-    // Draw handedness label
-    ctx.fillStyle = '#fff';
-    ctx.font = 'bold 16px sans-serif';
-    ctx.fillText(`Hand: ${handedness[0].categoryName} (${isRight ? 'Your Right' : 'Your Left'})`, 10, 30);
-    ctx.fillText(`Score: ${(handedness[0].score * 100).toFixed(1)}%`, 10, 55);
+      // Highlight finger tips
+      ctx.fillStyle = '#fbbf24';
+      for (const tipIdx of FINGER_TIPS) {
+        const lm = landmarks[tipIdx];
+        ctx.beginPath();
+        ctx.arc(lm.x * w, lm.y * h, 6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Draw handedness label
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 14px sans-serif';
+      ctx.fillText(`Hand: ${handType} (${handedness[i][0].score.toFixed(2)})`, 10, 30 + i * 25);
+    }
 
     ctx.restore();
   }
@@ -324,18 +488,21 @@ export class HandTracker {
     }
   }
 
-  private updateFPS(): void {
-    const now = performance.now();
-    const delta = now - this.lastFrameTime;
-    this.lastFrameTime = now;
-    // FPS available if needed: 1000 / delta
-    void delta; // suppress unused warning
-  }
-
-  getFPS(): number {
-    const now = performance.now();
-    const delta = now - this.lastFrameTime;
-    return delta > 0 ? 1000 / delta : 0;
+  /**
+   * Force re-request camera permission by stopping current stream and getting a new one
+   */
+  async resetCamera(): Promise<void> {
+    this.stopDetectionLoop();
+    if (this.currentStream) {
+      this.currentStream.getTracks().forEach(track => track.stop());
+      this.currentStream = null;
+    }
+    this.config.videoElement.srcObject = null;
+    this.videoReady = false;
+    this.prevLeftPose = null;
+    this.prevRightPose = null;
+    await this.initialize();
+    this.startDetectionLoop();
   }
 
   dispose(): void {
@@ -344,16 +511,14 @@ export class HandTracker {
       this.handLandmarker.close();
       this.handLandmarker = null;
     }
-    const { videoElement } = this.config;
-    if (videoElement.srcObject) {
-      const stream = videoElement.srcObject as MediaStream;
-      stream.getTracks().forEach(track => track.stop());
-      videoElement.srcObject = null;
+    if (this.currentStream) {
+      this.currentStream.getTracks().forEach(track => track.stop());
+      this.currentStream = null;
     }
+    this.config.videoElement.srcObject = null;
   }
 }
 
-// Factory function for easy initialization
 export async function createHandTracker(config: HandTrackingConfig): Promise<HandTracker> {
   const tracker = new HandTracker(config);
   await tracker.initialize();
