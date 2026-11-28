@@ -310,63 +310,98 @@ export function createScene(app: Application): Container {
       audioStatusText.text = "Failed to load Choral Fantasy audio";
     });
 
-  // Create 5 bunnies in a line (representing orchestra sections)
-  const bunnies: Sprite[] = [];
-  const bunnyTexture = Assets.get("bunny");
-  bunnyTexture.scaleMode = "nearest";
-  const spacing = 120;
-  const startX = app.screen.width / 2 - (spacing * 4) / 2;
-  const y = app.screen.height / 2;
+  // Create 5 orchestra section groups of bunnies arranged in a stage arc
+  const BUNNY_BASE_SCALE = 1.35;
+  const BUNNY_CLUSTER_OFFSETS = [
+    { dx: -26, dy: -16 },
+    { dx: 0, dy: -20 },
+    { dx: 26, dy: -16 },
+    { dx: -15, dy: 12 },
+    { dx: 15, dy: 12 },
+  ] as const;
 
-  for (let i = 0; i < 5; i++) {
-    const bunny = new Sprite(bunnyTexture);
-    bunny.anchor.set(0.5);
-    bunny.texture.source.scaleMode = "nearest";
-    bunny.x = startX + i * spacing;
-    bunny.y = y;
-    bunny.scale.set(2);
-    bunny.eventMode = "static";
-    bunny.cursor = "pointer";
+  const getGroupCenter = (index: number, width: number, height: number) => {
+    const stageHalfWidth = Math.min(340, Math.max(190, (width - 480) / 2));
+    const centerX = width / 2 + 35;
+    const centerY = height * 0.56;
+    const t = (index - 2) / 2; // -1 .. 1
+    return {
+      x: centerX + t * stageHalfWidth,
+      y: centerY - (1 - t * t) * 52,
+    };
+  };
 
-    // Original scale for reference
-    const originalScale = 2;
-
-    // Glow filter for hover effect
-    const glowFilter = new GlowFilter();
-    glowFilter.outerStrength = 0;
-    bunny.filters = [glowFilter];
-
-    // Hover handlers
-    bunny.on("pointerover", () => {
-      glowFilter.outerStrength = 8;
-      bunny.tint = 0xffff00; // Yellow tint for glow
-    });
-
-    bunny.on("pointerout", () => {
-      glowFilter.outerStrength = 0;
-      bunny.tint = 0xffffff;
-    });
-
-    // Click handler - bounce animation + select section + boost retention
-    bunny.on("pointerdown", () => {
-      if (retentionMeter.isGameOver()) return; // Don't allow clicks during game over
-
-      orchestraUI.updateSection(i + 1);
-
-      bunny.scale.set(originalScale * 1.3);
-      setTimeout(() => {
-        bunny.scale.set(originalScale);
-      }, 150);
-
-      // Boost retention when clicking bunnies
-      retentionMeter.setValue(retentionMeter.getValue() + 8);
-    });
-
-    scene.addChild(bunny);
-    bunnies.push(bunny);
+  interface BunnyMember {
+    sprite: Sprite;
+    glow: GlowFilter;
+    dx: number;
+    dy: number;
   }
 
-  // Section labels under bunnies (each section corresponds to an instrument)
+  const bunnyGroups: BunnyMember[][] = [];
+  const allBunnies: Sprite[] = [];
+  const bunnyTexture = Assets.get("bunny");
+  bunnyTexture.scaleMode = "nearest";
+
+  const bounceGroup = (groupIndex: number, scaleMult = 1.28, durationMs = 150) => {
+    const group = bunnyGroups[groupIndex];
+    if (!group) return;
+    group.forEach(({ sprite }) => sprite.scale.set(BUNNY_BASE_SCALE * scaleMult));
+    setTimeout(() => {
+      if (audioDisposed) return;
+      group.forEach(({ sprite }) => sprite.scale.set(BUNNY_BASE_SCALE));
+    }, durationMs);
+  };
+
+  for (let i = 0; i < 5; i++) {
+    const groupCenter = getGroupCenter(i, app.screen.width, app.screen.height);
+    const group: BunnyMember[] = [];
+
+    for (const offset of BUNNY_CLUSTER_OFFSETS) {
+      const bunny = new Sprite(bunnyTexture);
+      bunny.anchor.set(0.5);
+      bunny.texture.source.scaleMode = "nearest";
+      bunny.x = groupCenter.x + offset.dx;
+      bunny.y = groupCenter.y + offset.dy;
+      bunny.scale.set(BUNNY_BASE_SCALE);
+      bunny.eventMode = "static";
+      bunny.cursor = "pointer";
+
+      const glowFilter = new GlowFilter();
+      glowFilter.outerStrength = 0;
+      bunny.filters = [glowFilter];
+
+      bunny.on("pointerover", () => {
+        group.forEach((m) => {
+          m.glow.outerStrength = 6;
+          m.sprite.tint = 0xffff00;
+        });
+      });
+
+      bunny.on("pointerout", () => {
+        const hasIssue = audioEngine.getSectionIssues(i).length > 0;
+        group.forEach((m) => {
+          m.glow.outerStrength = 0;
+          m.sprite.tint = hasIssue ? 0xffb4a2 : 0xffffff;
+        });
+      });
+
+      bunny.on("pointerdown", () => {
+        if (retentionMeter.isGameOver()) return;
+        orchestraUI.updateSection(i + 1);
+        bounceGroup(i, 1.28, 150);
+        retentionMeter.setValue(retentionMeter.getValue() + 8);
+      });
+
+      scene.addChild(bunny);
+      group.push({ sprite: bunny, glow: glowFilter, dx: offset.dx, dy: offset.dy });
+      allBunnies.push(bunny);
+    }
+
+    bunnyGroups.push(group);
+  }
+
+  // Section labels under each group & issue badges above each group
   const sectionLabelStyle = new TextStyle({
     fontFamily: '"Geist Pixel", monospace',
     fontSize: 15,
@@ -391,13 +426,15 @@ export function createScene(app: Application): Container {
 
   for (let i = 0; i < 5; i++) {
     const info = SECTION_INSTRUMENTS[i];
+    const groupCenter = getGroupCenter(i, app.screen.width, app.screen.height);
+
     const label = new Text({
       text: `${info.name}`,
       style: sectionLabelStyle.clone(),
     });
     label.anchor.set(0.5);
-    label.x = startX + i * spacing;
-    label.y = y + 84;
+    label.x = groupCenter.x;
+    label.y = groupCenter.y + 56;
     scene.addChild(label);
     sectionLabels.push(label);
 
@@ -405,9 +442,9 @@ export function createScene(app: Application): Container {
       text: "",
       style: issueBadgeStyle.clone(),
     });
-    badge.anchor.set(0.5);
-    badge.x = startX + i * spacing;
-    badge.y = y - 76;
+    badge.anchor.set(0.5, 1);
+    badge.x = groupCenter.x;
+    badge.y = groupCenter.y - 46;
     badge.visible = false;
     scene.addChild(badge);
     issueBadges.push(badge);
@@ -431,14 +468,7 @@ export function createScene(app: Application): Container {
     const idx = currentSection - 1;
     if (audioEngine.fixSectionIssue(idx, param)) {
       retentionMeter.setValue(retentionMeter.getValue() + 12);
-
-      const bunny = bunnies[idx];
-      if (bunny) {
-        bunny.scale.set(2 * 1.3);
-        setTimeout(() => {
-          if (!audioDisposed) bunny.scale.set(2);
-        }, 180);
-      }
+      bounceGroup(idx, 1.3, 180);
 
       const badge = issueBadges[idx];
       if (badge) {
@@ -465,8 +495,8 @@ export function createScene(app: Application): Container {
 
   audioEngine.onIssueChange = (sectionIndex, issues) => {
     const badge = issueBadges[sectionIndex];
-    const bunny = bunnies[sectionIndex];
-    if (!badge || !bunny) return;
+    const group = bunnyGroups[sectionIndex];
+    if (!badge || !group) return;
 
     if (issues.length > 0) {
       if (fixedTimers[sectionIndex]) {
@@ -476,10 +506,14 @@ export function createScene(app: Application): Container {
       badge.text = issues.map((issue) => ISSUE_DISPLAY[issue].text).join("\n");
       badge.style.fill = ISSUE_DISPLAY[issues[0]].color;
       badge.visible = true;
-      bunny.tint = 0xffb4a2;
+      group.forEach(({ sprite }) => {
+        sprite.tint = 0xffb4a2;
+      });
     } else {
-      bunny.tint = 0xffffff;
-      bunny.rotation = 0;
+      group.forEach(({ sprite }) => {
+        sprite.tint = 0xffffff;
+        sprite.rotation = 0;
+      });
       if (!fixedTimers[sectionIndex]) {
         badge.visible = false;
       }
@@ -518,17 +552,23 @@ export function createScene(app: Application): Container {
     const dt = ticker.deltaTime / 60;
     wobbleTime += dt;
 
-    const baseStartX = app.screen.width / 2 - (spacing * 4) / 2;
-    for (let i = 0; i < bunnies.length; i++) {
-      const bunny = bunnies[i];
+    for (let i = 0; i < bunnyGroups.length; i++) {
+      const group = bunnyGroups[i];
+      const groupCenter = getGroupCenter(i, app.screen.width, app.screen.height);
       const issues = audioEngine.getSectionIssues(i);
+
       if (issues.length > 0) {
         const amp = 1 + (issues.length - 1) * 0.35;
-        bunny.rotation = Math.sin(wobbleTime * 10 + i * 1.7) * 0.14 * amp;
-        bunny.x = baseStartX + i * spacing + Math.sin(wobbleTime * 14 + i) * 4 * amp;
+        group.forEach((m, bIdx) => {
+          const phase = i * 1.7 + bIdx * 0.9;
+          m.sprite.rotation = Math.sin(wobbleTime * 10 + phase) * 0.14 * amp;
+          m.sprite.x = groupCenter.x + m.dx + Math.sin(wobbleTime * 14 + phase) * 3.5 * amp;
+        });
       } else {
-        bunny.rotation = 0;
-        bunny.x = baseStartX + i * spacing;
+        group.forEach((m) => {
+          m.sprite.rotation = 0;
+          m.sprite.x = groupCenter.x + m.dx;
+        });
       }
     }
 
@@ -560,6 +600,20 @@ export function createScene(app: Application): Container {
 
   scene.addChild(debugSliders);
 
+  const repositionStage = () => {
+    for (let i = 0; i < bunnyGroups.length; i++) {
+      const groupCenter = getGroupCenter(i, app.screen.width, app.screen.height);
+      bunnyGroups[i].forEach((m) => {
+        m.sprite.x = groupCenter.x + m.dx;
+        m.sprite.y = groupCenter.y + m.dy;
+      });
+      sectionLabels[i].x = groupCenter.x;
+      sectionLabels[i].y = groupCenter.y + 56;
+      issueBadges[i].x = groupCenter.x;
+      issueBadges[i].y = groupCenter.y - 46;
+    }
+  };
+
   // Game Over Screen - added LAST so it renders on top of everything
   const resetGame = () => {
     // Reset game state
@@ -567,22 +621,12 @@ export function createScene(app: Application): Container {
     gameOverScreen.hide();
 
     // Re-enable bunnies and reset positions
-    const newStartX = app.screen.width / 2 - (spacing * 4) / 2;
-    bunnies.forEach((bunny, i) => {
-      bunny.x = newStartX + i * spacing;
-      bunny.y = app.screen.height / 2;
+    repositionStage();
+    allBunnies.forEach((bunny) => {
       bunny.eventMode = "static"; // Re-enable
       bunny.cursor = "pointer";
-    });
-
-    sectionLabels.forEach((label, i) => {
-      label.x = newStartX + i * spacing;
-      label.y = app.screen.height / 2 + 84;
-    });
-
-    issueBadges.forEach((badge, i) => {
-      badge.x = newStartX + i * spacing;
-      badge.y = app.screen.height / 2 - 76;
+      bunny.tint = 0xffffff;
+      bunny.rotation = 0;
     });
 
     // Reset debug sliders to match
@@ -603,7 +647,7 @@ export function createScene(app: Application): Container {
     gameOverScreen.show();
 
     // Disable bunnies during game over
-    bunnies.forEach((bunny) => {
+    allBunnies.forEach((bunny) => {
       bunny.eventMode = "none";
       bunny.cursor = "default";
     });
@@ -617,22 +661,7 @@ export function createScene(app: Application): Container {
     audioStatusText.x = app.screen.width / 2;
     audioStatusText.y = app.screen.height - 32;
 
-    const newStartX = app.screen.width / 2 - (spacing * 4) / 2;
-    const newY = app.screen.height / 2;
-    bunnies.forEach((bunny, i) => {
-      bunny.x = newStartX + i * spacing;
-      bunny.y = newY;
-    });
-
-    sectionLabels.forEach((label, i) => {
-      label.x = newStartX + i * spacing;
-      label.y = newY + 84;
-    });
-
-    issueBadges.forEach((badge, i) => {
-      badge.x = newStartX + i * spacing;
-      badge.y = newY - 76;
-    });
+    repositionStage();
 
     // Reposition retention meter
     const newMeterX = app.screen.width - meterWidth - 40;
