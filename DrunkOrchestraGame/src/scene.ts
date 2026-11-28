@@ -15,9 +15,13 @@ const JUMP_HEIGHT = 120;
  * bunny jump, centered on screen
  */
 export function createScene(app: Application) {
+  const root = new Container();
   const scene = new Container();
 
   const glow = new GlowFilter({ distance: 20, outerStrength: 1.5 });
+  const bg = Sprite.from("background");
+  bg.anchor.set(0.5);
+  bg.texture.source.scaleMode = "nearest";
 
   gsap.to(glow, {
     outerStrength: 5,
@@ -64,6 +68,13 @@ export function createScene(app: Application) {
 
   // Center the scene, and shrink it to fit small screens, with a margin
   const fit = (width: number, height: number) => {
+    const bgScale = Math.max(
+      width / bg.texture.width,
+      height / bg.texture.height,
+    );
+    bg.scale.set(bgScale);
+    bg.position.set(width / 2, height / 2);
+
     scene.scale.set(
       Math.min(1, width / (bounds.width + 80), height / (bounds.height + 80)),
     );
@@ -77,7 +88,8 @@ export function createScene(app: Application) {
   // space around the cube doesn't change the layout
   scene.addChildAt(createSpinningCube(app, 300), 0);
 
-  return scene;
+  root.addChild(bg, scene);
+  return root;
 }
 
 function jump(bunny: Sprite) {
