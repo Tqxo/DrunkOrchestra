@@ -79,6 +79,9 @@ export interface HandTrackingConfig {
   onVideoReady?: () => void;
   // Smoothing factor for pose (0 = no smoothing, 1 = max smoothing)
   smoothing?: number;
+  // Flip output coordinates to match mirrored display (CSS transform: scaleX(-1))
+  // When true, landmarks.x and vector x-components are mirrored (x -> 1 - x)
+  flipOutput?: boolean;
 }
 
 function lerp(a: number, b: number, t: number): number {
@@ -145,7 +148,8 @@ export class HandTracker {
       onError: config.onError || (() => {}),
       onPermissionChange: config.onPermissionChange || (() => {}),
       onVideoReady: config.onVideoReady || (() => {}),
-      smoothing: config.smoothing ?? 0.3
+      smoothing: config.smoothing ?? 0.3,
+      flipOutput: config.flipOutput ?? false
     };
     this.setupVideoListeners();
   }
@@ -157,11 +161,18 @@ export class HandTracker {
       this.videoReady = true;
       this.resizeCanvas();
       this.config.onVideoReady?.();
+      // Start detection loop once video metadata is loaded and video is playing
+      if (!videoElement.paused && !this.isRunning) {
+        this.startDetectionLoop();
+      }
     });
 
     videoElement.addEventListener('resize', () => this.resizeCanvas());
     videoElement.addEventListener('play', () => {
-      if (!this.isRunning) this.startDetectionLoop();
+      // Only start if video is ready (has metadata)
+      if (this.videoReady && !this.isRunning) {
+        this.startDetectionLoop();
+      }
     });
     videoElement.addEventListener('pause', () => this.stopDetectionLoop());
   }
@@ -195,6 +206,11 @@ export class HandTracker {
       });
 
       this.config.onPermissionChange?.(true);
+
+      // Start detection loop if video is already ready and playing
+      if (this.videoReady && !this.config.videoElement.paused && !this.isRunning) {
+        this.startDetectionLoop();
+      }
     } catch (error) {
       const err = error instanceof Error ? error : new Error(String(error));
       this.config.onError?.(err);
