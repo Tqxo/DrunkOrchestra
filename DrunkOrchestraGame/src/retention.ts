@@ -467,10 +467,14 @@ export class GameOverScreen extends Container {
   private _onRetry: () => void;
   private _isVisible: boolean = false;
   private _animationTime: number = 0;
+  private readonly _appWidth: number;
+  private readonly _appHeight: number;
 
   constructor(appWidth: number, appHeight: number, onRetry: () => void) {
     super();
     this._onRetry = onRetry;
+    this._appWidth = appWidth;
+    this._appHeight = appHeight;
     this.x = 0;
     this.y = 0;
     this.eventMode = "none"; // Start disabled since screen is initially hidden
@@ -570,14 +574,14 @@ export class GameOverScreen extends Container {
       const eased = 1 - Math.pow(1 - progress, 3);
 
       this._bg.clear();
-      this._bg.rect(0, 0, this.width, this.height);
+      this._bg.rect(0, 0, this._appWidth, this._appHeight);
       this._bg.fill({ color: 0x000000, alpha: 0.85 * eased });
 
       this.alpha = eased;
       this._title.scale.set(0.5 + 0.5 * eased);
       this._message.alpha = eased;
       this._retryButton.alpha = eased;
-      this._retryButton.y = this.height / 2 + 130 - 30 * (1 - eased);
+      this._retryButton.y = this._appHeight / 2 + 130 - 30 * (1 - eased);
 
       if (progress < 1) {
         requestAnimationFrame(animateIn);
@@ -591,7 +595,7 @@ export class GameOverScreen extends Container {
     this.eventMode = "none"; // Disable interaction when hidden so clicks pass through
     this.alpha = 0;
     this._bg.clear();
-    this._bg.rect(0, 0, this.width, this.height);
+    this._bg.rect(0, 0, this._appWidth, this._appHeight);
     this._bg.fill({ color: 0x000000, alpha: 0 });
   }
 }
