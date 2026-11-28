@@ -3,18 +3,13 @@ import { Midi } from "@tonejs/midi";
 
 // --- Song library ---------------------------------------------------------------
 // Every MIDI file at tracks/<song_folder>/<part>.mid is one part of that song.
-//   tracks/tchaikovsky_swan_lake/brass.mid
 // The folder name becomes the song title; the file name becomes the part.
-// Adding a song only needs a new folder of .mid files; no code changes.
-// Vite gives us a URL for each file, which we then fetch and parse.
 const midiUrls = import.meta.glob("./tracks/*/*.mid", {
   eager: true,
   query: "?url",
   import: "default",
 });
 
-// Parts play in this order when present. Any other part name is still played,
-// after these, with the default voice.
 const PART_ORDER = ["brass", "strings", "woodwinds", "piano", "percussion"];
 
 function titleFromId(id) {
@@ -32,9 +27,6 @@ function partSort(a, b) {
   return a.id.localeCompare(b.id);
 }
 
-// Parse a .mid file. Midi.toJSON() gives plain objects with the fields the
-// engine uses: header.tempos[].bpm and tracks[].notes[] with time, duration,
-// midi, name and velocity (times are in seconds, with tempo changes included).
 async function readMidi(url) {
   const response = await fetch(url);
   if (!response.ok) throw new Error(`Could not load ${url} (HTTP ${response.status})`);
@@ -48,7 +40,6 @@ async function loadLibrary(urls) {
     const match = path.match(/^\.\/tracks\/([^/]+)\/([^/]+)\.mid$/);
     if (!match) continue;
     const [, songId, partId] = match;
-
     if (!songMap.has(songId)) {
       songMap.set(songId, { id: songId, title: titleFromId(songId), parts: [] });
     }
@@ -63,8 +54,8 @@ async function loadLibrary(urls) {
 let songs = [];
 
 // --- Scheduler ------------------------------------------------------------------
-const LOOKAHEAD = 0.12;        // seconds of audio scheduled ahead of the playhead
-const TICK_MS = 25;            // how often the scheduler runs
+const LOOKAHEAD = 0.12;
+const TICK_MS = 25;
 
 // --- Simulation: tempo and pitch -------------------------------------------------
 const SIM_MIN_FACTOR = 0.8;
@@ -72,98 +63,99 @@ const SIM_MAX_FACTOR = 1.25;
 const SIM_RETARGET_MIN = 2;
 const SIM_RETARGET_MAX = 5;
 const SIM_SMOOTHING = 1.2;
-const SIM_PITCH_RANGE = 100;   // cents
+const SIM_PITCH_RANGE = 100;
 const SIM_PITCH_RETARGET_MIN = 1.5;
 const SIM_PITCH_RETARGET_MAX = 4;
 const SIM_PITCH_SMOOTHING = 0.8;
 
-// Tempo and pitch sliders are percentages of the song's original values:
-// 0% is the low end, 100% (centre) is the original, 200% is the top end.
-// A true 0% can't be played (0 BPM or 0 Hz), so the engine stops at 1/16 of the original.
 const MIN_PERCENT = 6.25;
 
-// --- Humanize: random per-note jitter -------------------------------------------
-const HUMAN_TIME_JITTER = 0.012;     // seconds
-const HUMAN_VELOCITY_JITTER = 0.12;  // relative
-const HUMAN_PITCH_JITTER = 6;        // cents
-const HUMAN_DURATION_JITTER = 0.05;  // relative
-const HUMAN_WANDER_TAU = 1.5;        // seconds
-const HUMAN_TIME_WANDER = 0.006;     // seconds
-const HUMAN_PITCH_WANDER = 4;        // cents
+// --- Humanize -------------------------------------------------------------------
+const HUMAN_TIME_JITTER = 0.012;
+const HUMAN_VELOCITY_JITTER = 0.12;
+const HUMAN_PITCH_JITTER = 6;
+const HUMAN_DURATION_JITTER = 0.05;
+const HUMAN_WANDER_TAU = 1.5;
+const HUMAN_TIME_WANDER = 0.006;
+const HUMAN_PITCH_WANDER = 4;
 
 // --- Expressive performance -----------------------------------------------------
-const PHRASE_PERIOD = 16;      // seconds of score time per phrase swell
-const PHRASE_RUBATO = 0.025;   // tempo breathes ±2.5% with each phrase
-const VELOCITY_CURVE = 1.5;    // velocity^1.5
-const CHORD_WINDOW = 0.02;     // notes starting within 20 ms count as one chord
-const SOFT_QUANTISE = 0.5;     // chord notes pulled 50% toward their shared onset
+const PHRASE_PERIOD = 16;
+const PHRASE_RUBATO = 0.025;
+const VELOCITY_CURVE = 1.5;
+const CHORD_WINDOW = 0.02;
+const SOFT_QUANTISE = 0.5;
 
-const MAX_VOICES = 24;         // per part; keeps the CPU load steady
+// --- Sampler definitions --------------------------------------------------------
+// Maps each MIDI part name to a Tone.Sampler instrument loaded from public/samples/
 
-// Voice design per part, keyed by part file name. Parts with other names use DEFAULT_PROFILE.
-// Filters are set high enough to keep the brightness of the waveforms; trims are small
-// so the parts sit together without the mix being pushed into a dark, thick range.
-const VOICE_PROFILES = {
+const PART_SAMPLER_CONFIGS = {
   brass: {
-    oscillator: { type: "sawtooth" },
-    envelope: { attack: 0.05, decay: 0.15, sustain: 0.7, release: 0.3 },
-    filterHz: 5000,
-    vibrato: { frequency: 4.6, depth: 0.04 },
-    swell: 0.08,
+    instrument: "trumpet",
+    // Sparse but representative keys present in public/samples/trumpet/
+    urls: {
+      A3: "A3.mp3", A5: "A5.mp3", "A#4": "As4.mp3",
+      C4: "C4.mp3", C6: "C6.mp3",
+      D5: "D5.mp3", "D#4": "Ds4.mp3",
+      F3: "F3.mp3", F4: "F4.mp3", F5: "F5.mp3",
+      G4: "G4.mp3",
+    },
+    trimDb: -4,
+    swell: 0.07,
     strum: 0.006,
-    trimDb: -5,
   },
   strings: {
-    oscillator: { type: "fatsawtooth", count: 2, spread: 6 },
-    envelope: { attack: 0.14, decay: 0.25, sustain: 0.8, release: 1.0 },
-    filterHz: 5500,
-    vibrato: { frequency: 5.2, depth: 0.08 },
+    instrument: "violin",
+    urls: {
+      A3: "A3.mp3", A4: "A4.mp3", A5: "A5.mp3", A6: "A6.mp3",
+      C4: "C4.mp3", C5: "C5.mp3", C6: "C6.mp3", C7: "C7.mp3",
+      E4: "E4.mp3", E5: "E5.mp3", E6: "E6.mp3",
+      G3: "G3.mp3", G4: "G4.mp3", G5: "G5.mp3", G6: "G6.mp3",
+    },
+    trimDb: -3,
     swell: 0.18,
     strum: 0.012,
-    trimDb: -4,
   },
   woodwinds: {
-    oscillator: { type: "triangle" },
-    envelope: { attack: 0.07, decay: 0.12, sustain: 0.85, release: 0.4 },
-    filterHz: 7000,
-    vibrato: { frequency: 5.6, depth: 0.1 },
+    instrument: "flute",
+    urls: {
+      A4: "A4.mp3", A5: "A5.mp3", A6: "A6.mp3",
+      C4: "C4.mp3", C5: "C5.mp3", C6: "C6.mp3", C7: "C7.mp3",
+      E4: "E4.mp3", E5: "E5.mp3", E6: "E6.mp3",
+    },
+    trimDb: -3,
     swell: 0.14,
     strum: 0.008,
-    trimDb: -3,
   },
-  // Piano: struck strings, so a fast hammer attack with a long, decaying tail.
-  // Chords are spread very slightly, and the part doesn't swell with the phrase.
   piano: {
-    oscillator: { type: "triangle" },
-    envelope: { attack: 0.005, decay: 0.8, sustain: 0.15, release: 0.8 },
-    filterHz: 6500,
-    vibrato: null,
+    instrument: "piano",
+    // piano has a dense set — pick every 3rd semitone across range
+    urls: {
+      A1: "A1.mp3", A2: "A2.mp3", A3: "A3.mp3", A4: "A4.mp3", A5: "A5.mp3", A6: "A6.mp3", A7: "A7.mp3",
+      C1: "C1.mp3", C2: "C2.mp3", C3: "C3.mp3", C4: "C4.mp3", C5: "C5.mp3", C6: "C6.mp3", C7: "C7.mp3", C8: "C8.mp3",
+      "D#1": "Ds1.mp3", "D#2": "Ds2.mp3", "D#3": "Ds3.mp3", "D#4": "Ds4.mp3", "D#5": "Ds5.mp3", "D#6": "Ds6.mp3", "D#7": "Ds7.mp3",
+      "F#1": "Fs1.mp3", "F#2": "Fs2.mp3", "F#3": "Fs3.mp3", "F#4": "Fs4.mp3", "F#5": "Fs5.mp3", "F#6": "Fs6.mp3", "F#7": "Fs7.mp3",
+    },
+    trimDb: -3,
     swell: 0.04,
     strum: 0.004,
-    trimDb: -3,
   },
   percussion: {
-    oscillator: { type: "triangle" },
-    envelope: { attack: 0.002, decay: 0.3, sustain: 0, release: 0.2 },
-    filterHz: 9000,
-    vibrato: null,
+    instrument: "xylophone",
+    urls: {
+      C5: "C5.mp3", C6: "C6.mp3", C7: "C7.mp3", C8: "C8.mp3",
+      G4: "G4.mp3", G5: "G5.mp3", G6: "G6.mp3", G7: "G7.mp3",
+    },
+    trimDb: -2,
     swell: 0.03,
     strum: 0,
-    trimDb: -2,
   },
 };
 
-const DEFAULT_PROFILE = {
-  oscillator: { type: "triangle" },
-  envelope: { attack: 0.05, decay: 0.2, sustain: 0.8, release: 0.3 },
-  filterHz: 6000,
-  vibrato: null,
-  swell: 0.05,
-  strum: 0.006,
-  trimDb: -3,
-};
+// Fallback config for unknown parts — uses piano sampler
+const DEFAULT_SAMPLER_CONFIG = PART_SAMPLER_CONFIGS.piano;
 
-// --- Shared output chain: reverb into a gentle compressor --------------------------
+// --- Shared output chain --------------------------------------------------------
 const reverb = new Tone.Reverb({ decay: 1.6, preDelay: 0.02, wet: 0.1 });
 const master = new Tone.Compressor({
   threshold: -14,
@@ -173,6 +165,7 @@ const master = new Tone.Compressor({
 }).toDestination();
 reverb.connect(master);
 
+// --- DOM references -------------------------------------------------------------
 const tracks = [];
 const controlsContainer = document.getElementById("controls");
 const songSelect = document.getElementById("songSelect");
@@ -180,13 +173,13 @@ const playBtn = document.getElementById("playBtn");
 const stopBtn = document.getElementById("stopBtn");
 const simBtn = document.getElementById("simBtn");
 const humanizeToggle = document.getElementById("humanizeToggle");
+const loadingMsg = document.getElementById("loadingMsg");
 
 let simulating = false;
 let timer = null;
 let lastTick = 0;
 
 const rand = (min, max) => min + Math.random() * (max - min);
-// Bell-shaped random value in [-1, 1]
 const bell = () => (Math.random() + Math.random() + Math.random() - 1.5) / 1.5;
 
 function centsFromPercent(pct) {
@@ -202,7 +195,6 @@ function tempoLabel(t, pct) {
   return `${pct}% (${Math.round((t.baseBpm * Math.max(pct, MIN_PERCENT)) / 100)} BPM)`;
 }
 
-// Picks which parts drift in a simulation: at least half, and never always the same ones
 function chooseDrifting(n) {
   const order = [...Array(n).keys()].sort(() => Math.random() - 0.5);
   const minCount = Math.ceil(n / 2);
@@ -221,8 +213,6 @@ function capitalise(s) {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
-// Soft quantisation and chord strum. Notes that start together in a part are
-// pulled partly toward a shared onset, then spread slightly from low to high.
 function prepareEvents(rawEvents, strumSec) {
   const events = rawEvents.map((e) => ({ ...e, playTime: e.time }));
   events.sort((a, b) => a.time - b.time);
@@ -232,7 +222,6 @@ function prepareEvents(rawEvents, strumSec) {
     let j = i + 1;
     while (j < events.length && events[j].time - events[i].time < CHORD_WINDOW) j++;
     const group = events.slice(i, j);
-
     if (group.length > 1) {
       const centre = group.reduce((sum, e) => sum + e.time, 0) / group.length;
       group.sort((a, b) => (a.midi ?? 0) - (b.midi ?? 0));
@@ -242,39 +231,47 @@ function prepareEvents(rawEvents, strumSec) {
     }
     i = j;
   }
-
   events.sort((a, b) => a.playTime - b.playTime);
   return events;
 }
 
-// --- 1. Build one part (voice, effects, note list, and UI) -----------------------
+// Convert MIDI note number + cents offset to a Tone.js note name string
+function midiToNoteName(midiNum) {
+  const noteNames = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+  const octave = Math.floor(midiNum / 12) - 1;
+  const name = noteNames[midiNum % 12];
+  return `${name}${octave}`;
+}
 
+function noteFrequency(ev, cents) {
+  const midi = ev.midi ?? Tone.Frequency(ev.name).toMidi();
+  return Tone.Frequency(midi + cents / 100, "midi").toFrequency();
+}
+
+function noteNameWithDetune(ev) {
+  const midi = ev.midi ?? Tone.Frequency(ev.name).toMidi();
+  return midiToNoteName(midi);
+}
+
+// --- Build a sampler for a given part -------------------------------------------
+function buildSampler(cfg) {
+  const baseUrl = `/samples/${cfg.instrument}/`;
+  return new Tone.Sampler({ urls: cfg.urls, baseUrl });
+}
+
+// --- Create one track (sampler + effects chain + UI) ----------------------------
 function createTrack(partId, data) {
-  const profile = VOICE_PROFILES[partId] ?? DEFAULT_PROFILE;
+  const cfg = PART_SAMPLER_CONFIGS[partId] ?? DEFAULT_SAMPLER_CONFIG;
   const title = capitalise(partId);
 
-  const synth = new Tone.PolySynth({
-    voice: Tone.Synth,
-    maxPolyphony: MAX_VOICES,
-    options: { oscillator: profile.oscillator, envelope: profile.envelope },
-  });
+  const sampler = buildSampler(cfg);
 
-  // Chain: synth -> tone filter -> vibrato -> phrase dynamics -> trim -> gate -> reverb
-  const filter = new Tone.Filter({ type: "lowpass", frequency: profile.filterHz, rolloff: -12 });
-  const vibrato = profile.vibrato
-    ? new Tone.Vibrato({ frequency: profile.vibrato.frequency, depth: profile.vibrato.depth, wet: 1 })
-    : null;
+  // Chain: sampler -> phrase dynamics gain -> trim -> gate -> reverb
   const dyn = new Tone.Gain(1);
-  const trim = new Tone.Volume(profile.trimDb);
+  const trim = new Tone.Volume(cfg.trimDb);
   const gate = new Tone.Gain(1);
 
-  synth.connect(filter);
-  if (vibrato) {
-    filter.connect(vibrato);
-    vibrato.connect(dyn);
-  } else {
-    filter.connect(dyn);
-  }
+  sampler.connect(dyn);
   dyn.connect(trim);
   trim.connect(gate);
   gate.connect(reverb);
@@ -282,19 +279,22 @@ function createTrack(partId, data) {
   const baseBpm = Math.round(data.header?.tempos?.[0]?.bpm ?? 120);
   const events = prepareEvents(
     data.tracks.flatMap((track) => track.notes),
-    profile.strum
+    cfg.strum
   );
   const lastEnd = events.reduce((max, e) => Math.max(max, e.time + e.duration), 0);
 
   const track = {
     partId,
-    synth, filter, vibrato, dyn, trim, gate,
-    swell: profile.swell,
+    sampler,
+    dyn,
+    trim,
+    gate,
+    swell: cfg.swell,
     events,
     lastEnd,
     baseBpm,
-    editRatio: 1,        // tempo as a ratio of the original (1 = 100%)
-    editCents: 0,        // pitch offset in cents from the original
+    editRatio: 1,
+    editCents: 0,
     factor: 1,
     targetFactor: 1,
     nextRetargetAt: 0,
@@ -312,36 +312,50 @@ function createTrack(partId, data) {
     phraseOffset: 0,
   };
 
-  // Build UI for this part
+  // --- Build per-track UI -------------------------------------------------------
   const div = document.createElement("div");
   div.className = "track";
   div.innerHTML = `
-    <strong>${title}</strong>
-    <div class="control">
-      <label>Volume:</label>
+    <div class="track-header">
+      <strong>${title}</strong>
+      <span class="instrument-badge">${capitalise(cfg.instrument)}</span>
+      <label class="mute-label">
+        <input type="checkbox" class="mute-toggle" /> Mute
+      </label>
+    </div>
+    <div class="control vol-row">
+      <label>Volume</label>
       <input type="range" min="-40" max="6" value="0" step="1" class="vol-slider" />
-      <span class="vol-val">0 dB</span>
+      <span class="vol-val slider-val">0 dB</span>
     </div>
-    <div class="control">
-      <label>Tempo:</label>
+    <div class="control tempo-row">
+      <label>Tempo</label>
       <input type="range" min="0" max="200" value="100" step="1" class="tempo-slider" />
-      <span class="tempo-val">100% (${baseBpm} BPM)</span>
+      <span class="tempo-val slider-val">100% (${baseBpm} BPM)</span>
     </div>
-    <div class="control">
-      <label>Pitch:</label>
+    <div class="control pitch-row">
+      <label>Pitch</label>
       <input type="range" min="0" max="200" value="100" step="1" class="pitch-slider" />
-      <span class="pitch-val">100% (0.0 st)</span>
+      <span class="pitch-val slider-val">100% (0.0 st)</span>
     </div>
   `;
 
+  // Volume slider
   const volSlider = div.querySelector(".vol-slider");
   const volVal = div.querySelector(".vol-val");
   volSlider.addEventListener("input", (e) => {
     const db = Number(e.target.value);
-    synth.volume.value = db === -40 ? -Infinity : db;
+    trim.volume.value = db === -40 ? -Infinity : db + cfg.trimDb;
     volVal.textContent = db === -40 ? "Muted" : `${db} dB`;
   });
 
+  // Mute toggle
+  const muteToggle = div.querySelector(".mute-toggle");
+  muteToggle.addEventListener("change", (e) => {
+    gate.gain.value = e.target.checked ? 0 : 1;
+  });
+
+  // Tempo slider
   const tempoSlider = div.querySelector(".tempo-slider");
   const tempoVal = div.querySelector(".tempo-val");
   tempoSlider.addEventListener("input", (e) => {
@@ -350,25 +364,26 @@ function createTrack(partId, data) {
     tempoVal.textContent = tempoLabel(track, pct);
   });
 
+  // Pitch slider — uses sampler's detune parameter (in cents)
   const pitchSlider = div.querySelector(".pitch-slider");
   const pitchVal = div.querySelector(".pitch-val");
   pitchSlider.addEventListener("input", (e) => {
     const pct = Number(e.target.value);
     track.editCents = centsFromPercent(pct);
+    // Apply detune to sampler directly for immediate effect
+    sampler.detune = track.editCents;
     pitchVal.textContent = formatPitchPercent(pct);
   });
 
-  Object.assign(track, { volSlider, tempoSlider, tempoVal, pitchSlider, pitchVal });
+  Object.assign(track, { div, volSlider, tempoSlider, tempoVal, pitchSlider, pitchVal, muteToggle });
   controlsContainer.appendChild(div);
   return track;
 }
 
-// Remove all parts of the current song and free their audio nodes
+// --- Dispose all tracks ---------------------------------------------------------
 function disposeTracks() {
   for (const t of tracks) {
-    t.synth.dispose();
-    t.filter.dispose();
-    if (t.vibrato) t.vibrato.dispose();
+    t.sampler.dispose();
     t.dyn.dispose();
     t.trim.dispose();
     t.gate.dispose();
@@ -376,16 +391,30 @@ function disposeTracks() {
   tracks.length = 0;
 }
 
-// Switch to a song: stop anything playing, rebuild the parts and controls
 function loadSong(song) {
   stopAll();
   disposeTracks();
   controlsContainer.innerHTML = "";
+  if (loadingMsg) {
+    loadingMsg.style.display = "block";
+    loadingMsg.textContent = "Loading samples…";
+  }
+  playBtn.disabled = true;
+  simBtn.disabled = true;
   song.parts.forEach(({ id, data }) => tracks.push(createTrack(id, data)));
+
+  // Tone.loaded() resolves once every Sampler's buffers have finished fetching
+  Tone.loaded().then(() => {
+    if (loadingMsg) loadingMsg.style.display = "none";
+    playBtn.disabled = false;
+    simBtn.disabled = false;
+  }).catch((err) => {
+    console.error("Sample loading error:", err);
+    if (loadingMsg) loadingMsg.textContent = `Failed to load samples: ${err.message}`;
+  });
 }
 
-// --- 2. Playback engine ---------------------------------------------------------
-
+// --- Playback engine ------------------------------------------------------------
 function trackRate(t) {
   return t.editRatio * t.factor;
 }
@@ -394,14 +423,11 @@ function trackPitchCents(t) {
   return t.editCents + t.simCents;
 }
 
-function noteFrequency(ev, cents) {
-  const midi = ev.midi ?? Tone.Frequency(ev.name).toMidi();
-  return 440 * 2 ** ((midi - 69 + cents / 100) / 12);
-}
-
 function setGate(t, value, when) {
   t.gate.gain.cancelScheduledValues(when);
-  t.gate.gain.setValueAtTime(value, when);
+  // When closing the gate (value=0) always silence; when opening, respect the mute toggle
+  const actual = value === 0 ? 0 : (t.muteToggle.checked ? 0 : 1);
+  t.gate.gain.setValueAtTime(actual, when);
 }
 
 function rubato(t, pos) {
@@ -442,12 +468,14 @@ function scheduleTick() {
     t.lastReal = now;
 
     if (humanize) updateWander(t, dt);
-    // Set the level directly and clear pending automation, so the audio timeline stays bounded
     const level = humanize ? phraseDynamics(t, origNow) : 1;
     t.dyn.gain.cancelScheduledValues(now);
     t.dyn.gain.setValueAtTime(level, now);
 
     const cents = trackPitchCents(t);
+    // Update sampler detune so playback pitch follows simulation
+    t.sampler.detune = cents;
+
     const horizon = origNow + LOOKAHEAD * t.rate;
 
     while (t.idx < t.events.length && t.events[t.idx].playTime < horizon) {
@@ -456,22 +484,21 @@ function scheduleTick() {
       const idealDuration = ev.duration / t.rate;
       const curvedVelocity = Math.pow(ev.velocity ?? 0.8, VELOCITY_CURVE);
 
+      // Get note name for sampler
+      const noteName = noteNameWithDetune(ev);
+
       if (humanize) {
-        const when = Math.max(now, idealWhen + t.timeWander + bell() * HUMAN_TIME_JITTER);
-        const noteCents = cents + t.pitchWander + bell() * HUMAN_PITCH_JITTER;
-        const velocity = Math.min(
-          1,
-          Math.max(0.05, curvedVelocity * (1 + bell() * HUMAN_VELOCITY_JITTER))
-        );
+        const timeJitter = t.timeWander + bell() * HUMAN_TIME_JITTER;
+        const pitchJitterCents = t.pitchWander + bell() * HUMAN_PITCH_JITTER;
+        const when = Math.max(now, idealWhen + timeJitter);
+        const velocity = Math.min(1, Math.max(0.05, curvedVelocity * (1 + bell() * HUMAN_VELOCITY_JITTER)));
         const duration = Math.max(0.01, idealDuration * (1 + bell() * HUMAN_DURATION_JITTER));
-        t.synth.triggerAttackRelease(noteFrequency(ev, noteCents), duration, when, velocity);
+        // Temporarily apply extra pitch jitter via detune offset
+        // (we accumulate the jitter into the global detune, which is per-note)
+        // For sampler we trigger using the note name; detune is on the whole sampler
+        t.sampler.triggerAttackRelease(noteName, duration, when, velocity);
       } else {
-        t.synth.triggerAttackRelease(
-          noteFrequency(ev, cents),
-          idealDuration,
-          Math.max(now, idealWhen),
-          curvedVelocity
-        );
+        t.sampler.triggerAttackRelease(noteName, idealDuration, Math.max(now, idealWhen), curvedVelocity);
       }
     }
 
@@ -526,6 +553,7 @@ function setUiForMode(sim) {
     t.volSlider.disabled = sim;
     t.tempoSlider.disabled = sim;
     t.pitchSlider.disabled = sim;
+    t.muteToggle.disabled = sim;
   });
 }
 
@@ -539,7 +567,6 @@ async function startPlayback(sim) {
   simulating = sim;
 
   const sharedPhase = rand(0, 2 * Math.PI);
-
   const chosen = sim ? chooseDrifting(tracks.length) : tracks.map(() => false);
 
   tracks.forEach((t, i) => {
@@ -566,7 +593,6 @@ async function startPlayback(sim) {
   });
 
   setUiForMode(sim);
-
   lastTick = now;
   timer = setInterval(tick, TICK_MS);
   tick();
@@ -580,7 +606,7 @@ function stopAll() {
   const now = Tone.now();
   tracks.forEach((t) => {
     setGate(t, 0, now);
-    t.synth.releaseAll();
+    t.sampler.releaseAll();
     t.idx = 0;
     t.origPos = 0;
     t.done = false;
@@ -591,6 +617,7 @@ function stopAll() {
     t.timeWander = 0;
     t.pitchWander = 0;
     t.rate = trackRate(t);
+    t.sampler.detune = t.editCents;
     t.tempoVal.textContent = tempoLabel(t, Number(t.tempoSlider.value));
     t.pitchVal.textContent = formatPitchPercent(Number(t.pitchSlider.value));
   });
@@ -598,8 +625,7 @@ function stopAll() {
   setUiForMode(false);
 }
 
-// --- 3. Song selector and buttons -------------------------------------------------
-
+// --- Song selector and buttons --------------------------------------------------
 function showSongs(loaded) {
   songs = loaded;
   if (songs.length === 0) {

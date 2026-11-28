@@ -195,15 +195,15 @@ export function createScene(app: Application): Container {
 
   scene.addChild(retentionMeter);
 
-  // Create 4 bunnies in a line (representing orchestra sections)
+  // Create 5 bunnies in a line (representing orchestra sections)
   const bunnies: Sprite[] = [];
   const bunnyTexture = Assets.get("bunny");
   bunnyTexture.scaleMode = "nearest";
   const spacing = 120;
-  const startX = app.screen.width / 2 - (spacing * 3) / 2;
+  const startX = app.screen.width / 2 - (spacing * 4) / 2;
   const y = app.screen.height / 2;
 
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 5; i++) {
     const bunny = new Sprite(bunnyTexture);
     bunny.anchor.set(0.5);
     bunny.texture.source.scaleMode = "nearest";
@@ -260,7 +260,7 @@ export function createScene(app: Application): Container {
   });
 
   const sectionLabels: Text[] = [];
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 5; i++) {
     const label = new Text({ text: `Section ${i + 1}`, style: sectionLabelStyle });
     label.anchor.set(0.5);
     label.x = startX + i * spacing;
@@ -293,7 +293,7 @@ export function createScene(app: Application): Container {
     gameOverScreen.hide();
 
     // Re-enable bunnies and reset positions
-    const newStartX = app.screen.width / 2 - (spacing * 3) / 2;
+    const newStartX = app.screen.width / 2 - (spacing * 4) / 2;
     bunnies.forEach((bunny, i) => {
       bunny.x = newStartX + i * spacing;
       bunny.y = app.screen.height / 2;
@@ -328,7 +328,7 @@ export function createScene(app: Application): Container {
     bg.width = app.screen.width;
     bg.height = app.screen.height;
 
-    const newStartX = app.screen.width / 2 - (spacing * 3) / 2;
+    const newStartX = app.screen.width / 2 - (spacing * 4) / 2;
     const newY = app.screen.height / 2;
     bunnies.forEach((bunny, i) => {
       bunny.x = newStartX + i * spacing;
@@ -353,7 +353,7 @@ export function createScene(app: Application): Container {
     gameOverScreen = new GameOverScreen(app.screen.width, app.screen.height, () => {
       retentionMeter.reset();
       gameOverScreen.hide();
-      const newStartX2 = app.screen.width / 2 - (spacing * 3) / 2;
+      const newStartX2 = app.screen.width / 2 - (spacing * 4) / 2;
       bunnies.forEach((bunny, i) => {
         bunny.x = newStartX2 + i * spacing;
         bunny.y = app.screen.height / 2;
