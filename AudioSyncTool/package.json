@@ -1,6 +1,7 @@
 {
   "type": "module",
   "dependencies": {
+    "@tonejs/midi": "^2.0.28",
     "tone": "^15.0.4"
   }
 }

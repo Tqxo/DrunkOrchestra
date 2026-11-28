@@ -1,11 +1,17 @@
 import * as Tone from "tone";
+import { Midi } from "@tonejs/midi";
 
 // --- Song library ---------------------------------------------------------------
-// Every folder next to this file that holds part JSON files is a song.
-//   <song_folder>/<part>.json   e.g. tchaikovsky_swan_lake/brass.json
+// Every MIDI file at tracks/<song_folder>/<part>.mid is one part of that song.
+//   tracks/tchaikovsky_swan_lake/brass.mid
 // The folder name becomes the song title; the file name becomes the part.
-// Adding a new song only needs a new folder; no code changes.
-const songModules = import.meta.glob("./*/*.json", { eager: true, import: "default" });
+// Adding a song only needs a new folder of .mid files; no code changes.
+// Vite gives us a URL for each file, which we then fetch and parse.
+const midiUrls = import.meta.glob("./tracks/*/*.mid", {
+  eager: true,
+  query: "?url",
+  import: "default",
+});
 
 // Parts play in this order when present. Any other part name is still played,
 // after these, with the default voice.
@@ -26,26 +32,35 @@ function partSort(a, b) {
   return a.id.localeCompare(b.id);
 }
 
-function buildLibrary(modules) {
-  const songs = new Map();
-  for (const [path, data] of Object.entries(modules)) {
-    const match = path.match(/^\.\/([^/]+)\/([^/]+)\.json$/);
+// Parse a .mid file. Midi.toJSON() gives plain objects with the fields the
+// engine uses: header.tempos[].bpm and tracks[].notes[] with time, duration,
+// midi, name and velocity (times are in seconds, with tempo changes included).
+async function readMidi(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`Could not load ${url} (HTTP ${response.status})`);
+  const bytes = await response.arrayBuffer();
+  return new Midi(bytes).toJSON();
+}
+
+async function loadLibrary(urls) {
+  const songMap = new Map();
+  for (const [path, url] of Object.entries(urls)) {
+    const match = path.match(/^\.\/tracks\/([^/]+)\/([^/]+)\.mid$/);
     if (!match) continue;
     const [, songId, partId] = match;
-    if (songId.startsWith(".") || songId.startsWith("node_modules")) continue;
 
-    if (!songs.has(songId)) {
-      songs.set(songId, { id: songId, title: titleFromId(songId), parts: [] });
+    if (!songMap.has(songId)) {
+      songMap.set(songId, { id: songId, title: titleFromId(songId), parts: [] });
     }
-    songs.get(songId).parts.push({ id: partId, data });
+    songMap.get(songId).parts.push({ id: partId, data: await readMidi(url) });
   }
-  for (const song of songs.values()) song.parts.sort(partSort);
-  return [...songs.values()]
+  for (const song of songMap.values()) song.parts.sort(partSort);
+  return [...songMap.values()]
     .filter((song) => song.parts.length > 0)
     .sort((a, b) => a.title.localeCompare(b.title));
 }
 
-const songs = buildLibrary(songModules);
+let songs = [];
 
 // --- Scheduler ------------------------------------------------------------------
 const LOOKAHEAD = 0.12;        // seconds of audio scheduled ahead of the playhead
@@ -585,10 +600,13 @@ function stopAll() {
 
 // --- 3. Song selector and buttons -------------------------------------------------
 
-if (songs.length === 0) {
-  controlsContainer.textContent = "No songs found. Add a folder containing part JSON files.";
-  songSelect.disabled = true;
-} else {
+function showSongs(loaded) {
+  songs = loaded;
+  if (songs.length === 0) {
+    controlsContainer.textContent = "No songs found. Add a folder of .mid files under tracks/.";
+    songSelect.disabled = true;
+    return;
+  }
   songs.forEach((song) => songSelect.add(new Option(song.title, song.id)));
   songSelect.addEventListener("change", () => {
     const song = songs.find((s) => s.id === songSelect.value);
@@ -596,6 +614,14 @@ if (songs.length === 0) {
   });
   loadSong(songs[0]);
 }
+
+loadLibrary(midiUrls)
+  .then(showSongs)
+  .catch((err) => {
+    console.error("Song loading failed:", err);
+    controlsContainer.textContent = `Could not load songs: ${err.message}`;
+    songSelect.disabled = true;
+  });
 
 playBtn.addEventListener("click", () => startPlayback(false));
 stopBtn.addEventListener("click", () => stopAll());
