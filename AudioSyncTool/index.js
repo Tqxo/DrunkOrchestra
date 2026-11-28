@@ -1,78 +1,296 @@
 import * as Tone from "tone";
 
-// Import your 4 MIDI JSON files
-import brassData from "./beethoven_molto_vivace/brass.json";
-import stringsData from "./beethoven_molto_vivace/strings.json";
-import woodwindsData from "./beethoven_molto_vivace/woodwinds.json";
-import percussionData from "./beethoven_molto_vivace/percussion.json";
+// --- Song library ---------------------------------------------------------------
+// Every folder next to this file that holds part JSON files is a song.
+//   <song_folder>/<part>.json   e.g. tchaikovsky_swan_lake/brass.json
+// The folder name becomes the song title; the file name becomes the part.
+// Adding a new song only needs a new folder; no code changes.
+const songModules = import.meta.glob("./*/*.json", { eager: true, import: "default" });
 
-const files = [
-  { name: "Brass", data: brassData },
-  { name: "Strings", data: stringsData },
-  { name: "Woodwinds", data: woodwindsData },
-  { name: "Percussion", data: percussionData },
-];
+// Parts play in this order when present. Any other part name is still played,
+// after these, with the default voice.
+const PART_ORDER = ["brass", "strings", "woodwinds", "percussion"];
 
-// --- Scheduler settings -----------------------------------------------------
+function titleFromId(id) {
+  return id
+    .split(/[_\s-]+/)
+    .filter(Boolean)
+    .map((w) => w[0].toUpperCase() + w.slice(1))
+    .join(" ");
+}
+
+function partSort(a, b) {
+  const ia = PART_ORDER.indexOf(a.id);
+  const ib = PART_ORDER.indexOf(b.id);
+  if (ia !== -1 || ib !== -1) return (ia === -1 ? Infinity : ia) - (ib === -1 ? Infinity : ib);
+  return a.id.localeCompare(b.id);
+}
+
+function buildLibrary(modules) {
+  const songs = new Map();
+  for (const [path, data] of Object.entries(modules)) {
+    const match = path.match(/^\.\/([^/]+)\/([^/]+)\.json$/);
+    if (!match) continue;
+    const [, songId, partId] = match;
+    if (songId.startsWith(".") || songId.startsWith("node_modules")) continue;
+
+    if (!songs.has(songId)) {
+      songs.set(songId, { id: songId, title: titleFromId(songId), parts: [] });
+    }
+    songs.get(songId).parts.push({ id: partId, data });
+  }
+  for (const song of songs.values()) song.parts.sort(partSort);
+  return [...songs.values()]
+    .filter((song) => song.parts.length > 0)
+    .sort((a, b) => a.title.localeCompare(b.title));
+}
+
+const songs = buildLibrary(songModules);
+
+// --- Scheduler ------------------------------------------------------------------
 const LOOKAHEAD = 0.12;        // seconds of audio scheduled ahead of the playhead
 const TICK_MS = 25;            // how often the scheduler runs
-const SIM_MIN_FACTOR = 0.8;    // simulated tempo can drift to 80% ...
-const SIM_MAX_FACTOR = 1.25;   // ... up to 125% of the current tempo
-const SIM_RETARGET_MIN = 2;    // seconds between new random tempo targets
+
+// --- Simulation: tempo and pitch -------------------------------------------------
+const SIM_MIN_FACTOR = 0.8;
+const SIM_MAX_FACTOR = 1.25;
+const SIM_RETARGET_MIN = 2;
 const SIM_RETARGET_MAX = 5;
-const SIM_SMOOTHING = 1.2;     // seconds for a part's tempo to move toward its target
+const SIM_SMOOTHING = 1.2;
+const SIM_PITCH_RANGE = 100;   // cents
+const SIM_PITCH_RETARGET_MIN = 1.5;
+const SIM_PITCH_RETARGET_MAX = 4;
+const SIM_PITCH_SMOOTHING = 0.8;
+
+// Tempo and pitch sliders are percentages of the song's original values:
+// 0% is the low end, 100% (centre) is the original, 200% is the top end.
+// A true 0% can't be played (0 BPM or 0 Hz), so the engine stops at 1/16 of the original.
+const MIN_PERCENT = 6.25;
+
+// --- Humanize: random per-note jitter -------------------------------------------
+const HUMAN_TIME_JITTER = 0.012;     // seconds
+const HUMAN_VELOCITY_JITTER = 0.12;  // relative
+const HUMAN_PITCH_JITTER = 6;        // cents
+const HUMAN_DURATION_JITTER = 0.05;  // relative
+const HUMAN_WANDER_TAU = 1.5;        // seconds
+const HUMAN_TIME_WANDER = 0.006;     // seconds
+const HUMAN_PITCH_WANDER = 4;        // cents
+
+// --- Expressive performance -----------------------------------------------------
+const PHRASE_PERIOD = 16;      // seconds of score time per phrase swell
+const PHRASE_RUBATO = 0.025;   // tempo breathes ±2.5% with each phrase
+const VELOCITY_CURVE = 1.5;    // velocity^1.5
+const CHORD_WINDOW = 0.02;     // notes starting within 20 ms count as one chord
+const SOFT_QUANTISE = 0.5;     // chord notes pulled 50% toward their shared onset
+
+const MAX_VOICES = 24;         // per part; keeps the CPU load steady
+
+// Voice design per part, keyed by part file name. Parts with other names use DEFAULT_PROFILE.
+// Filters are set high enough to keep the brightness of the waveforms; trims are small
+// so the parts sit together without the mix being pushed into a dark, thick range.
+const VOICE_PROFILES = {
+  brass: {
+    oscillator: { type: "sawtooth" },
+    envelope: { attack: 0.05, decay: 0.15, sustain: 0.7, release: 0.3 },
+    filterHz: 5000,
+    vibrato: { frequency: 4.6, depth: 0.04 },
+    swell: 0.08,
+    strum: 0.006,
+    trimDb: -5,
+  },
+  strings: {
+    oscillator: { type: "fatsawtooth", count: 2, spread: 6 },
+    envelope: { attack: 0.14, decay: 0.25, sustain: 0.8, release: 1.0 },
+    filterHz: 5500,
+    vibrato: { frequency: 5.2, depth: 0.08 },
+    swell: 0.18,
+    strum: 0.012,
+    trimDb: -4,
+  },
+  woodwinds: {
+    oscillator: { type: "triangle" },
+    envelope: { attack: 0.07, decay: 0.12, sustain: 0.85, release: 0.4 },
+    filterHz: 7000,
+    vibrato: { frequency: 5.6, depth: 0.1 },
+    swell: 0.14,
+    strum: 0.008,
+    trimDb: -3,
+  },
+  percussion: {
+    oscillator: { type: "triangle" },
+    envelope: { attack: 0.002, decay: 0.3, sustain: 0, release: 0.2 },
+    filterHz: 9000,
+    vibrato: null,
+    swell: 0.03,
+    strum: 0,
+    trimDb: -2,
+  },
+};
+
+const DEFAULT_PROFILE = {
+  oscillator: { type: "triangle" },
+  envelope: { attack: 0.05, decay: 0.2, sustain: 0.8, release: 0.3 },
+  filterHz: 6000,
+  vibrato: null,
+  swell: 0.05,
+  strum: 0.006,
+  trimDb: -3,
+};
+
+// --- Shared output chain: reverb into a gentle compressor --------------------------
+const reverb = new Tone.Reverb({ decay: 1.6, preDelay: 0.02, wet: 0.1 });
+const master = new Tone.Compressor({
+  threshold: -14,
+  ratio: 2.5,
+  attack: 0.03,
+  release: 0.25,
+}).toDestination();
+reverb.connect(master);
 
 const tracks = [];
 const controlsContainer = document.getElementById("controls");
+const songSelect = document.getElementById("songSelect");
 const playBtn = document.getElementById("playBtn");
 const stopBtn = document.getElementById("stopBtn");
 const simBtn = document.getElementById("simBtn");
+const humanizeToggle = document.getElementById("humanizeToggle");
 
 let simulating = false;
 let timer = null;
 let lastTick = 0;
 
-// --- 1. Build synths, note lists, and UI for each file ----------------------
-files.forEach((file) => {
-  const synth = new Tone.PolySynth(Tone.Synth, { maxPolyphony: 64 });
-  // Gate sits between the synth and the speakers so pending notes can be
-  // silenced instantly when playback stops.
-  const gate = new Tone.Gain(1).toDestination();
-  synth.connect(gate);
+const rand = (min, max) => min + Math.random() * (max - min);
+// Bell-shaped random value in [-1, 1]
+const bell = () => (Math.random() + Math.random() + Math.random() - 1.5) / 1.5;
 
-  const baseBpm = Math.round(file.data.header?.tempos?.[0]?.bpm ?? 120);
+function centsFromPercent(pct) {
+  return 1200 * Math.log2(Math.max(pct, MIN_PERCENT) / 100);
+}
 
-  // Notes use absolute times (seconds) from the MIDI tempo map.
-  const events = file.data.tracks
-    .flatMap((track) => track.notes)
-    .sort((a, b) => a.time - b.time);
+function formatPitchPercent(pct) {
+  const st = centsFromPercent(pct) / 100;
+  return `${pct}% (${st > 0 ? "+" : ""}${st.toFixed(1)} st)`;
+}
+
+function tempoLabel(t, pct) {
+  return `${pct}% (${Math.round((t.baseBpm * Math.max(pct, MIN_PERCENT)) / 100)} BPM)`;
+}
+
+// Picks which parts drift in a simulation: at least half, and never always the same ones
+function chooseDrifting(n) {
+  const order = [...Array(n).keys()].sort(() => Math.random() - 0.5);
+  const minCount = Math.ceil(n / 2);
+  const count = minCount + Math.floor(Math.random() * (n - minCount + 1));
+  const chosen = Array(n).fill(false);
+  order.slice(0, count).forEach((i) => (chosen[i] = true));
+  return chosen;
+}
+
+function formatPitchLive(cents) {
+  const st = cents / 100;
+  return `${st > 0 ? "+" : ""}${st.toFixed(2)} st`;
+}
+
+function capitalise(s) {
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+// Soft quantisation and chord strum. Notes that start together in a part are
+// pulled partly toward a shared onset, then spread slightly from low to high.
+function prepareEvents(rawEvents, strumSec) {
+  const events = rawEvents.map((e) => ({ ...e, playTime: e.time }));
+  events.sort((a, b) => a.time - b.time);
+
+  let i = 0;
+  while (i < events.length) {
+    let j = i + 1;
+    while (j < events.length && events[j].time - events[i].time < CHORD_WINDOW) j++;
+    const group = events.slice(i, j);
+
+    if (group.length > 1) {
+      const centre = group.reduce((sum, e) => sum + e.time, 0) / group.length;
+      group.sort((a, b) => (a.midi ?? 0) - (b.midi ?? 0));
+      group.forEach((e, k) => {
+        e.playTime = e.time + SOFT_QUANTISE * (centre - e.time) + k * strumSec;
+      });
+    }
+    i = j;
+  }
+
+  events.sort((a, b) => a.playTime - b.playTime);
+  return events;
+}
+
+// --- 1. Build one part (voice, effects, note list, and UI) -----------------------
+
+function createTrack(partId, data) {
+  const profile = VOICE_PROFILES[partId] ?? DEFAULT_PROFILE;
+  const title = capitalise(partId);
+
+  const synth = new Tone.PolySynth({
+    voice: Tone.Synth,
+    maxPolyphony: MAX_VOICES,
+    options: { oscillator: profile.oscillator, envelope: profile.envelope },
+  });
+
+  // Chain: synth -> tone filter -> vibrato -> phrase dynamics -> trim -> gate -> reverb
+  const filter = new Tone.Filter({ type: "lowpass", frequency: profile.filterHz, rolloff: -12 });
+  const vibrato = profile.vibrato
+    ? new Tone.Vibrato({ frequency: profile.vibrato.frequency, depth: profile.vibrato.depth, wet: 1 })
+    : null;
+  const dyn = new Tone.Gain(1);
+  const trim = new Tone.Volume(profile.trimDb);
+  const gate = new Tone.Gain(1);
+
+  synth.connect(filter);
+  if (vibrato) {
+    filter.connect(vibrato);
+    vibrato.connect(dyn);
+  } else {
+    filter.connect(dyn);
+  }
+  dyn.connect(trim);
+  trim.connect(gate);
+  gate.connect(reverb);
+
+  const baseBpm = Math.round(data.header?.tempos?.[0]?.bpm ?? 120);
+  const events = prepareEvents(
+    data.tracks.flatMap((track) => track.notes),
+    profile.strum
+  );
   const lastEnd = events.reduce((max, e) => Math.max(max, e.time + e.duration), 0);
 
   const track = {
-    synth,
-    gate,
+    partId,
+    synth, filter, vibrato, dyn, trim, gate,
+    swell: profile.swell,
     events,
     lastEnd,
     baseBpm,
-    editBpm: baseBpm,   // tempo from the slider (edit mode)
-    factor: 1,          // simulation multiplier (1 = unchanged)
+    editRatio: 1,        // tempo as a ratio of the original (1 = 100%)
+    editCents: 0,        // pitch offset in cents from the original
+    factor: 1,
     targetFactor: 1,
     nextRetargetAt: 0,
-    simActive: false,   // whether this part is drifting during simulation
-    // playhead state
+    simCents: 0,
+    targetCents: 0,
+    nextPitchRetargetAt: 0,
+    simActive: false,
     idx: 0,
-    origPos: 0,         // position in the song (seconds of original timeline)
-    lastReal: 0,        // audio-clock time at which origPos was measured
-    rate: 1,            // current playback rate
+    origPos: 0,
+    lastReal: 0,
+    rate: 1,
     done: false,
+    timeWander: 0,
+    pitchWander: 0,
+    phraseOffset: 0,
   };
-  tracks.push(track);
 
-  // Build UI for this track
+  // Build UI for this part
   const div = document.createElement("div");
   div.className = "track";
   div.innerHTML = `
-    <strong>${file.name}</strong>
+    <strong>${title}</strong>
     <div class="control">
       <label>Volume:</label>
       <input type="range" min="-40" max="6" value="0" step="1" class="vol-slider" />
@@ -80,38 +298,79 @@ files.forEach((file) => {
     </div>
     <div class="control">
       <label>Tempo:</label>
-      <input type="range" min="40" max="240" value="${baseBpm}" step="1" class="tempo-slider" />
-      <span class="tempo-val">${baseBpm} BPM</span>
+      <input type="range" min="0" max="200" value="100" step="1" class="tempo-slider" />
+      <span class="tempo-val">100% (${baseBpm} BPM)</span>
+    </div>
+    <div class="control">
+      <label>Pitch:</label>
+      <input type="range" min="0" max="200" value="100" step="1" class="pitch-slider" />
+      <span class="pitch-val">100% (0.0 st)</span>
     </div>
   `;
 
-  // Volume listener (in decibels)
   const volSlider = div.querySelector(".vol-slider");
   const volVal = div.querySelector(".vol-val");
   volSlider.addEventListener("input", (e) => {
     const db = Number(e.target.value);
-    // Mute completely if dragged all the way left
     synth.volume.value = db === -40 ? -Infinity : db;
     volVal.textContent = db === -40 ? "Muted" : `${db} dB`;
   });
 
-  // Tempo listener: the playhead re-reads the rate on every tick, so changes
-  // take effect smoothly during edit-mode playback.
   const tempoSlider = div.querySelector(".tempo-slider");
   const tempoVal = div.querySelector(".tempo-val");
   tempoSlider.addEventListener("input", (e) => {
-    track.editBpm = Number(e.target.value);
-    tempoVal.textContent = `${e.target.value} BPM`;
+    const pct = Number(e.target.value);
+    track.editRatio = Math.max(pct, MIN_PERCENT) / 100;
+    tempoVal.textContent = tempoLabel(track, pct);
   });
 
-  Object.assign(track, { volSlider, tempoSlider, tempoVal });
-  controlsContainer.appendChild(div);
-});
+  const pitchSlider = div.querySelector(".pitch-slider");
+  const pitchVal = div.querySelector(".pitch-val");
+  pitchSlider.addEventListener("input", (e) => {
+    const pct = Number(e.target.value);
+    track.editCents = centsFromPercent(pct);
+    pitchVal.textContent = formatPitchPercent(pct);
+  });
 
-// --- 2. Playback engine ------------------------------------------------------
+  Object.assign(track, { volSlider, tempoSlider, tempoVal, pitchSlider, pitchVal });
+  controlsContainer.appendChild(div);
+  return track;
+}
+
+// Remove all parts of the current song and free their audio nodes
+function disposeTracks() {
+  for (const t of tracks) {
+    t.synth.dispose();
+    t.filter.dispose();
+    if (t.vibrato) t.vibrato.dispose();
+    t.dyn.dispose();
+    t.trim.dispose();
+    t.gate.dispose();
+  }
+  tracks.length = 0;
+}
+
+// Switch to a song: stop anything playing, rebuild the parts and controls
+function loadSong(song) {
+  stopAll();
+  disposeTracks();
+  controlsContainer.innerHTML = "";
+  song.parts.forEach(({ id, data }) => tracks.push(createTrack(id, data)));
+}
+
+// --- 2. Playback engine ---------------------------------------------------------
 
 function trackRate(t) {
-  return (t.editBpm / t.baseBpm) * t.factor;
+  return t.editRatio * t.factor;
+}
+
+function trackPitchCents(t) {
+  return t.editCents + t.simCents;
+}
+
+function noteFrequency(ev, cents) {
+  const midi = ev.midi ?? Tone.Frequency(ev.name).toMidi();
+  return 440 * 2 ** ((midi - 69 + cents / 100) / 12);
 }
 
 function setGate(t, value, when) {
@@ -119,13 +378,31 @@ function setGate(t, value, when) {
   t.gate.gain.setValueAtTime(value, when);
 }
 
-// Each part keeps its own playhead. Every tick we advance the playhead by the
-// current rate and schedule any notes that fall inside the lookahead window.
-// Because the rate is re-read every tick, tempo changes are continuous.
-function tick() {
-  const now = Tone.now();
+function rubato(t, pos) {
+  return 1 + PHRASE_RUBATO * Math.sin((2 * Math.PI * pos) / PHRASE_PERIOD + t.phraseOffset);
+}
 
-  if (simulating) updateSimulation(now - lastTick, now);
+function phraseDynamics(t, pos) {
+  const w = (2 * Math.PI * pos) / PHRASE_PERIOD + t.phraseOffset;
+  const shape = 0.75 * Math.sin(w) + 0.25 * Math.sin(w / 2 + 1.3);
+  return 1 + t.swell * shape;
+}
+
+function tick() {
+  try {
+    scheduleTick();
+  } catch (err) {
+    console.error("Scheduler error:", err);
+    stopAll();
+  }
+}
+
+function scheduleTick() {
+  const now = Tone.now();
+  const dt = now - lastTick;
+  const humanize = humanizeToggle.checked;
+
+  if (simulating) updateSimulation(dt, now);
   lastTick = now;
 
   let anyPlaying = false;
@@ -134,21 +411,42 @@ function tick() {
     if (t.done) continue;
 
     const origNow = t.origPos + t.rate * (now - t.lastReal);
-    t.rate = trackRate(t);
+    t.rate = trackRate(t) * (humanize ? rubato(t, origNow) : 1);
     t.origPos = origNow;
     t.lastReal = now;
 
+    if (humanize) updateWander(t, dt);
+    // Set the level directly and clear pending automation, so the audio timeline stays bounded
+    const level = humanize ? phraseDynamics(t, origNow) : 1;
+    t.dyn.gain.cancelScheduledValues(now);
+    t.dyn.gain.setValueAtTime(level, now);
+
+    const cents = trackPitchCents(t);
     const horizon = origNow + LOOKAHEAD * t.rate;
-    while (t.idx < t.events.length && t.events[t.idx].time < horizon) {
+
+    while (t.idx < t.events.length && t.events[t.idx].playTime < horizon) {
       const ev = t.events[t.idx++];
-      const when = now + Math.max(0, ev.time - origNow) / t.rate;
-      // Scale note duration so notes don't overlap when sped up or cut short when slowed down
-      t.synth.triggerAttackRelease(
-        ev.name,
-        ev.duration / t.rate,
-        when,
-        ev.velocity ?? 0.8
-      );
+      const idealWhen = now + Math.max(0, ev.playTime - origNow) / t.rate;
+      const idealDuration = ev.duration / t.rate;
+      const curvedVelocity = Math.pow(ev.velocity ?? 0.8, VELOCITY_CURVE);
+
+      if (humanize) {
+        const when = Math.max(now, idealWhen + t.timeWander + bell() * HUMAN_TIME_JITTER);
+        const noteCents = cents + t.pitchWander + bell() * HUMAN_PITCH_JITTER;
+        const velocity = Math.min(
+          1,
+          Math.max(0.05, curvedVelocity * (1 + bell() * HUMAN_VELOCITY_JITTER))
+        );
+        const duration = Math.max(0.01, idealDuration * (1 + bell() * HUMAN_DURATION_JITTER));
+        t.synth.triggerAttackRelease(noteFrequency(ev, noteCents), duration, when, velocity);
+      } else {
+        t.synth.triggerAttackRelease(
+          noteFrequency(ev, cents),
+          idealDuration,
+          Math.max(now, idealWhen),
+          curvedVelocity
+        );
+      }
     }
 
     if (t.idx >= t.events.length && origNow > t.lastEnd) {
@@ -158,62 +456,86 @@ function tick() {
     }
 
     if (simulating) {
-      t.tempoVal.textContent = `${Math.round(t.editBpm * t.factor)} BPM`;
+      t.tempoVal.textContent = `${Math.round(t.baseBpm * t.editRatio * t.factor)} BPM`;
+      t.pitchVal.textContent = formatPitchLive(cents);
     }
   }
 
   if (!anyPlaying) stopAll();
 }
 
-// Smoothly move each simulated part's tempo factor toward a random target.
-// Targets are re-rolled every few seconds, and exponential easing keeps the
-// change continuous, so there are no jumps in pitch or timing.
+function updateWander(t, dt) {
+  const a = Math.exp(-dt / HUMAN_WANDER_TAU);
+  const s = Math.sqrt(1 - a * a);
+  t.timeWander = t.timeWander * a + HUMAN_TIME_WANDER * s * bell();
+  t.pitchWander = t.pitchWander * a + HUMAN_PITCH_WANDER * s * bell();
+}
+
 function updateSimulation(dt, now) {
-  const k = 1 - Math.exp(-dt / SIM_SMOOTHING);
+  const kTempo = 1 - Math.exp(-dt / SIM_SMOOTHING);
+  const kPitch = 1 - Math.exp(-dt / SIM_PITCH_SMOOTHING);
+
   for (const t of tracks) {
     if (!t.simActive) continue;
+
     if (now >= t.nextRetargetAt) {
-      t.targetFactor = SIM_MIN_FACTOR + Math.random() * (SIM_MAX_FACTOR - SIM_MIN_FACTOR);
-      t.nextRetargetAt =
-        now + SIM_RETARGET_MIN + Math.random() * (SIM_RETARGET_MAX - SIM_RETARGET_MIN);
+      t.targetFactor = rand(SIM_MIN_FACTOR, SIM_MAX_FACTOR);
+      t.nextRetargetAt = now + rand(SIM_RETARGET_MIN, SIM_RETARGET_MAX);
     }
-    t.factor += (t.targetFactor - t.factor) * k;
+    t.factor += (t.targetFactor - t.factor) * kTempo;
+
+    if (now >= t.nextPitchRetargetAt) {
+      t.targetCents = rand(-SIM_PITCH_RANGE, SIM_PITCH_RANGE);
+      t.nextPitchRetargetAt = now + rand(SIM_PITCH_RETARGET_MIN, SIM_PITCH_RETARGET_MAX);
+    }
+    t.simCents += (t.targetCents - t.simCents) * kPitch;
   }
 }
 
 function setUiForMode(sim) {
   playBtn.disabled = sim;
+  songSelect.disabled = sim;
   simBtn.textContent = sim ? "Stop Simulation" : "Simulate";
   tracks.forEach((t) => {
     t.volSlider.disabled = sim;
     t.tempoSlider.disabled = sim;
+    t.pitchSlider.disabled = sim;
   });
 }
 
 async function startPlayback(sim) {
+  if (tracks.length === 0) return;
   await Tone.start();
+  await reverb.ready;
   stopAll();
 
   const now = Tone.now();
   simulating = sim;
 
-  // For simulation, choose which parts drift. At least one part always does.
-  const chosen = tracks.map(() => sim && Math.random() < 0.6);
-  if (sim && !chosen.includes(true)) {
-    chosen[Math.floor(Math.random() * tracks.length)] = true;
-  }
+  const sharedPhase = rand(0, 2 * Math.PI);
+
+  const chosen = sim ? chooseDrifting(tracks.length) : tracks.map(() => false);
 
   tracks.forEach((t, i) => {
-    t.editBpm = Number(t.tempoSlider.value);
+    t.editRatio = Math.max(Number(t.tempoSlider.value), MIN_PERCENT) / 100;
+    t.editCents = centsFromPercent(Number(t.pitchSlider.value));
     t.simActive = chosen[i];
     t.factor = 1;
     t.targetFactor = 1;
     t.nextRetargetAt = now;
+    t.simCents = 0;
+    t.targetCents = 0;
+    t.nextPitchRetargetAt = now;
+    t.timeWander = 0;
+    t.pitchWander = 0;
+    t.phraseOffset = sharedPhase + rand(-0.35, 0.35);
     t.idx = 0;
     t.origPos = 0;
     t.lastReal = now;
     t.rate = trackRate(t);
     t.done = false;
+    t.dyn.gain.cancelScheduledValues(now);
+    t.dyn.gain.setValueAtTime(1, now);
     setGate(t, 1, now);
   });
 
@@ -224,7 +546,6 @@ async function startPlayback(sim) {
   tick();
 }
 
-// Stops playback or simulation and resets the song to the beginning.
 function stopAll() {
   if (timer) clearInterval(timer);
   timer = null;
@@ -232,26 +553,41 @@ function stopAll() {
 
   const now = Tone.now();
   tracks.forEach((t) => {
-    setGate(t, 0, now);      // silence anything already scheduled
-    t.synth.releaseAll();    // stop notes that are ringing
+    setGate(t, 0, now);
+    t.synth.releaseAll();
     t.idx = 0;
     t.origPos = 0;
     t.done = false;
     t.simActive = false;
     t.factor = 1;
+    t.simCents = 0;
+    t.targetCents = 0;
+    t.timeWander = 0;
+    t.pitchWander = 0;
     t.rate = trackRate(t);
-    t.tempoVal.textContent = `${t.tempoSlider.value} BPM`;
+    t.tempoVal.textContent = tempoLabel(t, Number(t.tempoSlider.value));
+    t.pitchVal.textContent = formatPitchPercent(Number(t.pitchSlider.value));
   });
 
   setUiForMode(false);
 }
 
-// --- 3. Buttons ----------------------------------------------------------------
+// --- 3. Song selector and buttons -------------------------------------------------
+
+if (songs.length === 0) {
+  controlsContainer.textContent = "No songs found. Add a folder containing part JSON files.";
+  songSelect.disabled = true;
+} else {
+  songs.forEach((song) => songSelect.add(new Option(song.title, song.id)));
+  songSelect.addEventListener("change", () => {
+    const song = songs.find((s) => s.id === songSelect.value);
+    if (song) loadSong(song);
+  });
+  loadSong(songs[0]);
+}
 
 playBtn.addEventListener("click", () => startPlayback(false));
-
 stopBtn.addEventListener("click", () => stopAll());
-
 simBtn.addEventListener("click", () => {
   if (simulating) stopAll();
   else startPlayback(true);
