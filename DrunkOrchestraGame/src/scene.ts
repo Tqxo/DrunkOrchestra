@@ -1,5 +1,5 @@
 import { GlowFilter } from "pixi-filters";
-import { Container, Sprite, Assets, Application, BlurFilter } from "pixi.js";
+import { Container, Sprite, Assets, Application} from "pixi.js";
 
 export function createScene(app: Application): Container {
   const scene = new Container();
@@ -58,6 +58,27 @@ export function createScene(app: Application): Container {
     scene.addChild(bunny);
     bunnies.push(bunny);
   }
+
+  // Handle resize
+  const resize = () => {
+    bg.width = app.screen.width;
+    bg.height = app.screen.height;
+
+    const startX = app.screen.width / 2 - (spacing * 3) / 2;
+    const y = app.screen.height / 2;
+    bunnies.forEach((bunny, i) => {
+      bunny.x = startX + i * spacing;
+      bunny.y = y;
+    });
+  };
+
+  app.renderer.on("resize", resize);
+
+  // Cleanup on destroy
+  scene.destroy = () => {
+    app.renderer.off("resize", resize);
+    Container.prototype.destroy.call(scene);
+  };
 
   return scene;
 }
