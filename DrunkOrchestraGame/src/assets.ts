@@ -22,6 +22,7 @@ export const assets = [
   { alias: "drum", src: "assets/art/drum.json" },
   { alias: "piano", src: "assets/art/piano.json" },
   { alias: "trumpet", src: "assets/art/trumpet.json" },
+  { alias: "hand", src: "assets/art/hand.png" },
   // Audience reaction items
   { alias: "flowers", src: "assets/art/flowers.png" },
   { alias: "money", src: "assets/art/money.png" },
