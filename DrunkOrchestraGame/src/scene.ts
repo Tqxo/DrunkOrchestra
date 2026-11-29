@@ -209,16 +209,6 @@ export function createScene(app: Application): Container {
   bg.texture.source.scaleMode = "nearest";
   // let instruments = [];
 
-  // addPlayer(scene, instruments, "viola", ["upstroke", "downstroke"], 100, 100);
-  // addPlayer(scene, instruments, "viola", ["upstroke", "downstroke"], -100, 100);
-  // addPlayer(scene, instruments, "oboe", ["play"], -200, 100);
-
-  // setInterval(() => {
-  //   for (const player of instruments) {
-  //    player.playInstrument();
-  //   }
-  // }, 1000);
-
   scene.addChild(bg);
 
   // Orchestra UI (section + gesture displays)
@@ -331,10 +321,10 @@ export function createScene(app: Application): Container {
   const BUNNY_BASE_SCALE = 1.35;
   const BUNNY_CLUSTER_OFFSETS = [
     { dx: -26, dy: -16, instrument: "oboe" },
-    { dx: 0, dy: -20 , instrument: "oboe"},
-    { dx: 26, dy: -16 , instrument: "oboe"},
-    { dx: -15, dy: 12 , instrument: "oboe"},
-    { dx: 15, dy: 12 , instrument: "oboe"},
+    { dx: 0, dy: -20 , instrument: "piano"},
+    { dx: 26, dy: -16 , instrument: "drum"},
+    { dx: -15, dy: 12 , instrument: "trumpet"},
+    { dx: 15, dy: 12 , instrument: "viola"},
   ] as const;
 
   const getGroupCenter = (index: number, width: number, height: number) => {
@@ -398,6 +388,11 @@ export function createScene(app: Application): Container {
        this.currentAnim = (this.currentAnim + 1) % anims.length;
        console.log(this.currentAnim);
       }
+
+       // setInterval(() => {
+       //   player.playInstrument();
+       // }, 1000);
+
 
       const glowFilter = new GlowFilter();
       glowFilter.outerStrength = 0;
@@ -952,27 +947,4 @@ export function createScene(app: Application): Container {
 
   return scene;
 } 
- 
-// function addPlayer(scene, instruments, sprite, anims, x, y) {
-//   const player = new AnimatedSprite(Assets.get(sprite).animations["idle"]);
 
-//   player.animationSpeed = 0.2;
-//   player.loop = false;
-
-//   player.currentAnim = 0;
-//   console.log(player.currentAnim);
-//   player.playInstrument = function() {
-//    console.log(this);
-//    this.textures = Assets.get(sprite).animations[anims[this.currentAnim]];
-//    this.play();
-//    this.currentAnim = (this.currentAnim + 1) % anims.length;
-//    console.log(this.currentAnim);
-//   }
-
-//   player.position = { x : x, y : y };
-//   player.texture.source.scaleMode = "nearest";
-
-//   instruments.push(player);
-//   scene.addChild(player);
-//   return player;
-// }
