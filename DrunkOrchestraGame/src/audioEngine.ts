@@ -469,6 +469,7 @@ export class OrchestraAudioEngine {
   private humanize = true;
   private driftStrength = { ...DRIFT_STRENGTH };
   public onIssueChange?: (sectionIndex: number, issues: DriftParameter[]) => void;
+  public onSongEnd?: () => void; // Called when the song finishes playing successfully
 
   public async load(songId: string): Promise<void> {
     if (this.loading) return;
@@ -1065,6 +1066,7 @@ export class OrchestraAudioEngine {
 
     if (!anyPlaying) {
       this.stop();
+      this.onSongEnd?.();
     }
   }
 

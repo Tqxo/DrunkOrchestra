@@ -631,3 +631,144 @@ export class GameOverScreen extends Container {
     this._bg.fill({ color: 0x000000, alpha: 0 });
   }
 }
+
+export class WinScreen extends Container {
+  private _bg!: Graphics;
+  private _title!: Text;
+  private _message!: Text;
+  private _retryButton!: Container;
+  private _onRetry: () => void;
+  private _isVisible: boolean = false;
+  private _animationTime: number = 0;
+  private readonly _appWidth: number;
+  private readonly _appHeight: number;
+
+  constructor(appWidth: number, appHeight: number, onRetry: () => void) {
+    super();
+    this._onRetry = onRetry;
+    this._appWidth = appWidth;
+    this._appHeight = appHeight;
+    this.x = 0;
+    this.y = 0;
+    this.eventMode = "none";
+
+    // Full screen dark overlay
+    this._bg = new Graphics();
+    this._bg.rect(0, 0, appWidth, appHeight);
+    this._bg.fill({ color: 0x000000, alpha: 0 });
+    this.addChild(this._bg);
+
+    // Title - "Encore!" in gold
+    const titleStyle = new TextStyle({
+      fontFamily: '"Geist Pixel", monospace',
+      fontSize: 72,
+      fontWeight: "bold",
+      fill: 0xffd700,
+      stroke: { color: 0x000000, width: 6 },
+      align: "center",
+    });
+    this._title = new Text({ text: "ENCORE!", style: titleStyle });
+    this._title.anchor.set(0.5);
+    this._title.x = appWidth / 2;
+    this._title.y = appHeight / 2 - 80;
+    this.addChild(this._title);
+
+    // Subtitle
+    const messageStyle = new TextStyle({
+      fontFamily: '"Geist Pixel", monospace',
+      fontSize: 28,
+      fill: 0xcccccc,
+      stroke: { color: 0x000000, width: 3 },
+      align: "center",
+    });
+    this._message = new Text({ text: "You made it through the piece", style: messageStyle });
+    this._message.anchor.set(0.5);
+    this._message.x = appWidth / 2;
+    this._message.y = appHeight / 2 + 40;
+    this.addChild(this._message);
+
+    // Retry button
+    this._retryButton = new Container();
+    this._retryButton.x = appWidth / 2 - 120;
+    this._retryButton.y = appHeight / 2 + 130;
+    this._retryButton.eventMode = "static";
+    this._retryButton.cursor = "pointer";
+
+    const btnBg = new Graphics();
+    btnBg.roundRect(0, 0, 240, 60, 10);
+    btnBg.fill({ color: 0x00aa44, alpha: 1 });
+    btnBg.stroke({ width: 3, color: 0x00ff88 });
+    this._retryButton.addChild(btnBg);
+
+    const btnText = new Text({
+      text: "SONG SELECT",
+      style: { fontFamily: '"Geist Pixel", monospace', fontSize: 28, fontWeight: "bold", fill: 0xffffff, stroke: { color: 0x000000, width: 2 } }
+    });
+    btnText.anchor.set(0.5);
+    btnText.x = 120;
+    btnText.y = 30;
+    this._retryButton.addChild(btnText);
+
+    this._retryButton.on("pointerover", () => {
+      btnBg.clear();
+      btnBg.roundRect(0, 0, 240, 60, 10);
+      btnBg.fill({ color: 0x00cc55, alpha: 1 });
+      btnBg.stroke({ width: 3, color: 0x00ffaa });
+    });
+
+    this._retryButton.on("pointerout", () => {
+      btnBg.clear();
+      btnBg.roundRect(0, 0, 240, 60, 10);
+      btnBg.fill({ color: 0x00aa44, alpha: 1 });
+      btnBg.stroke({ width: 3, color: 0x00ff88 });
+    });
+
+    this._retryButton.on("pointerdown", () => {
+      this.hide();
+      this._onRetry();
+    });
+
+    this.addChild(this._retryButton);
+
+    this._isVisible = false;
+    this.alpha = 0;
+  }
+
+  public show(): void {
+    this._isVisible = true;
+    this.eventMode = "static";
+    this._animationTime = 0;
+
+    // Animate in
+    const animateIn = () => {
+      if (!this._isVisible) return;
+      this._animationTime += 1/60;
+      const progress = Math.min(this._animationTime * 2, 1);
+      const eased = 1 - Math.pow(1 - progress, 3);
+
+      this._bg.clear();
+      this._bg.rect(0, 0, this._appWidth, this._appHeight);
+      this._bg.fill({ color: 0x000000, alpha: 0.85 * eased });
+
+      this.alpha = eased;
+      this._title.scale.set(0.5 + 0.5 * eased);
+      this._message.alpha = eased;
+      this._retryButton.alpha = eased;
+      this._retryButton.y = this._appHeight / 2 + 130 - 30 * (1 - eased);
+
+      if (progress < 1) {
+        requestAnimationFrame(animateIn);
+      }
+    };
+    animateIn();
+  }
+
+  public hide(): void {
+    this._isVisible = false;
+    this.eventMode = "none";
+    this.alpha = 0;
+    this._bg.clear();
+    this._bg.rect(0, 0, this._appWidth, this._appHeight);
+    this._bg.fill({ color: 0x000000, alpha: 0 });
+  }
+}

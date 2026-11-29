@@ -2,7 +2,7 @@ import { GlowFilter } from "pixi-filters";
 import { Container, Sprite, AnimatedSprite, Assets, type Application, Text, TextStyle, Graphics, type Ticker, type Texture } from "pixi.js";
 import gsap from "gsap";
 import * as Tone from "tone";
-import { RetentionMeter, GameOverScreen, DEFAULT_DRAIN_RATE, DEFAULT_FILL_RATE, DEFAULT_CLEAR_BONUS } from "./retention.ts";
+import { RetentionMeter, GameOverScreen, WinScreen, DEFAULT_DRAIN_RATE, DEFAULT_FILL_RATE, DEFAULT_CLEAR_BONUS } from "./retention.ts";
 import {
   OrchestraAudioEngine,
   SONGS,
@@ -212,9 +212,39 @@ export function createScene(app: Application): Container {
   bg.width = app.screen.width;
   bg.height = app.screen.height;
   bg.texture.source.scaleMode = "nearest";
-  // let instruments = [];
+  
+  // let crowd_sprites = ["crowd-center", "crowd-left", "crowd-right"];
+  // for (const sprite of crowd_sprite) {
+    
+  // }
+  const center = Sprite.from(Assets.get("crowd-center"));
+  center.width = app.screen.width;
+  center.height = app.screen.height;
+  center.texture.source.scaleMode = "nearest";
 
-  scene.addChild(bg);
+  const right = Sprite.from(Assets.get("crowd-right"));
+  right.width = app.screen.width;
+  right.height = app.screen.height;
+  right.texture.source.scaleMode = "nearest";
+  
+  const left = Sprite.from(Assets.get("crowd-left"));
+  left.width = app.screen.width;
+  left.height = app.screen.height;
+  left.texture.source.scaleMode = "nearest";
+
+  let elapsed = 0;
+  
+  app.ticker.add((ticker) => {
+    const dt = ticker.deltaTime / 60; // Frame delta in seconds
+    elapsed += dt;
+
+    right.y = Math.sin(elapsed * 1.8) * 20 + 20;
+    center.y = Math.sin(elapsed * 2) * 20 + 20;
+    left.y = Math.sin(elapsed * 2.2) * 20 + 20;
+  });
+
+
+  scene.addChild(bg, center, right, left);
 
   // Orchestra UI (section + gesture displays)
   const orchestraUI = createOrchestraUI(app);
@@ -1243,6 +1273,7 @@ export function createScene(app: Application): Container {
     audioEngine.stop();
     retentionMeter.reset();
     gameOverScreen.hide();
+    winScreen.hide();
     clearAudienceBubbles();
     clearThrownItems();
     audienceTimer = AUDIENCE_START_DELAY;
@@ -1281,6 +1312,26 @@ export function createScene(app: Application): Container {
       bunny.cursor = "default";
     });
   });
+
+  // Win Screen - added after GameOverScreen so it renders on top
+  let winScreen = new WinScreen(app.screen.width, app.screen.height, returnToSongMenu);
+  scene.addChild(winScreen);
+
+  // Set up win callback when song ends successfully
+  audioEngine.onSongEnd = () => {
+    // Only show win screen if not already game over
+    if (!retentionMeter.isGameOver()) {
+      updateAudioStatus();
+      winScreen.show();
+      clearThrownItems();
+
+      // Disable bunnies during win
+      allBunnies.forEach((bunny) => {
+        bunny.eventMode = "none";
+        bunny.cursor = "default";
+      });
+    }
+  };
 
   // --- Song selection ---------------------------------------------------------
   // The menu sits on top of the stage until a song is picked.
@@ -1377,11 +1428,12 @@ export function createScene(app: Application): Container {
     bg.width = app.screen.width;
     bg.height = app.screen.height;
 
-    // pixelScale = bg.scale.x;
-    
-    // for (const player of instruments) {
-    //  player.scale.set(pixelscale);
-    // }
+    right.width = app.screen.width;
+    right.height = app.screen.height;
+    center.width = app.screen.width;
+    center.height = app.screen.height;
+    left.width = app.screen.width;
+    left.height = app.screen.height;
 
     
     audioStatusText.x = app.screen.width / 2;
@@ -1401,6 +1453,11 @@ export function createScene(app: Application): Container {
     gameOverScreen.destroy();
     gameOverScreen = new GameOverScreen(app.screen.width, app.screen.height, returnToSongMenu);
     scene.addChild(gameOverScreen);
+
+    // Recreate win screen for new dimensions
+    winScreen.destroy();
+    winScreen = new WinScreen(app.screen.width, app.screen.height, returnToSongMenu);
+    scene.addChild(winScreen);
   };
 
   app.renderer.on("resize", resize);
@@ -1423,6 +1480,7 @@ export function createScene(app: Application): Container {
     app.renderer.off("resize", resize);
     retentionMeter.destroy();
     gameOverScreen.destroy();
+    winScreen.destroy();
     songMenu.destroy();
     pauseOverlay.destroy({ children: true });
     Container.prototype.destroy.call(scene);
