@@ -2,7 +2,7 @@ import { GlowFilter } from "pixi-filters";
 import { Container, Sprite, AnimatedSprite, Assets, type Application, Text, TextStyle, Graphics, type Ticker, type Texture } from "pixi.js";
 import gsap from "gsap";
 import * as Tone from "tone";
-import { RetentionMeter, DebugSliders, GameOverScreen, DEFAULT_DRAIN_RATE, DEFAULT_FILL_RATE } from "./retention.ts";
+import { RetentionMeter, GameOverScreen, DEFAULT_DRAIN_RATE, DEFAULT_FILL_RATE, DEFAULT_CLEAR_BONUS } from "./retention.ts";
 import {
   OrchestraAudioEngine,
   SONGS,
@@ -93,7 +93,7 @@ function createOrchestraUI(app: Application): OrchestraUI {
   // Gesture display (right hand) - top right
   const gestureStyle = new TextStyle({
     fontFamily: '"Geist Pixel", monospace',
-    fontSize: 32,
+    fontSize: 48,
     fontWeight: "bold",
     fill: 0xf87171,
     stroke: { color: 0x000000, width: 4 },
@@ -102,7 +102,7 @@ function createOrchestraUI(app: Application): OrchestraUI {
 
   const gestureLabelStyle = new TextStyle({
     fontFamily: '"Geist Pixel", monospace',
-    fontSize: 14,
+    fontSize: 20,
     fontWeight: "bold",
     fill: 0xffffff,
     stroke: { color: 0x000000, width: 2 },
@@ -124,7 +124,7 @@ function createOrchestraUI(app: Application): OrchestraUI {
   // Gesture legend
   const legendStyle = new TextStyle({
     fontFamily: '"Geist Pixel", monospace',
-    fontSize: 12,
+    fontSize: 24,
     fill: 0xaaaaaa,
     stroke: { color: 0x000000, width: 2 },
     align: "right",
@@ -514,20 +514,21 @@ export function createScene(app: Application): Container {
   // Section labels under each group & issue badges above each group
   const sectionLabelStyle = new TextStyle({
     fontFamily: '"Geist Pixel", monospace',
-    fontSize: 15,
+    fontSize: 24,
     fontWeight: "bold",
     fill: 0xffffff,
-    stroke: { color: 0x000000, width: 3 },
+    stroke: { color: 0x000000, width: 4 },
     align: "center",
   });
 
   const sectionLabels: Text[] = [];
   const issueBadges: Text[] = [];
   const fixedTimers: Array<ReturnType<typeof setTimeout> | null> = [null, null, null, null, null];
+  const previousIssueCounts: number[] = [0, 0, 0, 0, 0]; // Track previous issue count per section
 
   const issueBadgeStyle = new TextStyle({
     fontFamily: '"Geist Pixel", monospace',
-    fontSize: 14,
+    fontSize: 20,
     fontWeight: "bold",
     fill: 0xfbbf24,
     stroke: { color: 0x000000, width: 3 },
@@ -1091,6 +1092,15 @@ export function createScene(app: Application): Container {
     const group = bunnyGroups[sectionIndex];
     if (!badge || !group) return;
 
+    const prevCount = previousIssueCounts[sectionIndex];
+    const currentCount = issues.length;
+
+    // If issues were present and now cleared, add retention bonus instantly
+    if (prevCount > 0 && currentCount === 0) {
+      retentionMeter.addRetention(DEFAULT_CLEAR_BONUS);
+    }
+    previousIssueCounts[sectionIndex] = currentCount;
+
     if (issues.length > 0) {
       if (fixedTimers[sectionIndex]) {
         clearTimeout(fixedTimers[sectionIndex]!);
@@ -1207,23 +1217,6 @@ export function createScene(app: Application): Container {
   };
   app.ticker.add(onTick);
 
-  // Debug Sliders - positioned on left side
-  const debugSliders = new DebugSliders(40, (app.screen.height - 250) / 2, 200);
-
-  debugSliders.addSlider("retention", "Retention", 0, 100, 100, (v) => {
-    retentionMeter.setValue(v);
-  });
-
-  debugSliders.addSlider("drainRate", "Drain Rate", 0, 30, DEFAULT_DRAIN_RATE, (v) => {
-    retentionMeter.setDrainRate(v);
-  });
-
-  debugSliders.addSlider("fillRate", "Fill Rate", 0, 50, DEFAULT_FILL_RATE, (v) => {
-    retentionMeter.setFillRate(v);
-  });
-
-  scene.addChild(debugSliders);
-
   const repositionStage = () => {
     for (let i = 0; i < bunnyGroups.length; i++) {
       const groupCenter = getGroupCenter(i, app.screen.width, app.screen.height);
@@ -1258,11 +1251,6 @@ export function createScene(app: Application): Container {
       bunny.tint = 0xffffff;
       bunny.rotation = 0;
     });
-
-    // Reset debug sliders to match
-    debugSliders.setSliderValue("retention", 100);
-    debugSliders.setSliderValue("drainRate", DEFAULT_DRAIN_RATE);
-    debugSliders.setSliderValue("fillRate", DEFAULT_FILL_RATE);
 
     // Back to the song menu; picking a song (even the same one) starts it from the top.
     audioStarted = false;
@@ -1401,9 +1389,6 @@ export function createScene(app: Application): Container {
     const newMeterY = (app.screen.height - meterHeight) / 2;
     retentionMeter.position.set(newMeterX, newMeterY);
 
-    // Reposition debug sliders
-    debugSliders.position.set(40, (app.screen.height - 250) / 2);
-
     songMenu.resize(app.screen.width, app.screen.height);
     pauseOverlay.resize(app.screen.width, app.screen.height);
 
@@ -1432,7 +1417,6 @@ export function createScene(app: Application): Container {
     audioEngine.dispose();
     app.renderer.off("resize", resize);
     retentionMeter.destroy();
-    debugSliders.destroy();
     gameOverScreen.destroy();
     songMenu.destroy();
     pauseOverlay.destroy({ children: true });

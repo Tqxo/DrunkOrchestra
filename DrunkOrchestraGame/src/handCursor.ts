@@ -1,27 +1,24 @@
-import { Graphics } from "pixi.js";
+import { Container, Sprite, Assets } from "pixi.js";
 
 export interface HandCursorOptions {
-  /** Circle radius in pixels */
-  radius?: number;
-  /** Stroke width */
-  strokeWidth?: number;
-  /** Stroke color (hex) */
-  strokeColor?: number;
-  /** Color function: receives clench (0-1), returns hex color */
-  colorFn?: (clench: number) => number;
+  /** Sprite scale factor */
+  scale?: number;
   /** Z-index for rendering order */
   zIndex?: number;
   /** Landmark index to track (default: 9 = middle finger MCP) */
   landmarkIndex?: number;
   /** Smoothing factor (0 = no smoothing, 1 = max smoothing). Higher = smoother but more lag. */
   smoothing?: number;
+  /** Whether this is a left hand cursor (flips horizontally) */
+  isLeftHand?: boolean;
 }
 
 /**
- * A reusable hand cursor that follows a hand landmark and changes color based on clench.
- * Can be used for left hand, right hand, or any tracked point.
+ * A reusable hand cursor that follows a hand landmark using a hand.png sprite.
+ * The left hand cursor is horizontally flipped since the asset is a right hand.
  */
-export class HandCursor extends Graphics {
+export class HandCursor extends Container {
+  private sprite: Sprite;
   private options: Required<HandCursorOptions>;
   private smoothedX: number = 0;
   private smoothedY: number = 0;
@@ -31,25 +28,31 @@ export class HandCursor extends Graphics {
     super();
 
     this.options = {
-      radius: options.radius ?? 30,
-      strokeWidth: options.strokeWidth ?? 4,
-      strokeColor: options.strokeColor ?? 0xffffff,
-      colorFn: options.colorFn ?? ((clench) => {
-        const r = Math.round(255 * clench);
-        const g = Math.round(255 * (1 - clench));
-        return (r << 16) | (g << 8);
-      }),
+      scale: options.scale ?? 1.5,
       zIndex: options.zIndex ?? 1000,
       landmarkIndex: options.landmarkIndex ?? 9,
       smoothing: options.smoothing ?? 0.15,
+      isLeftHand: options.isLeftHand ?? false,
     };
 
     this.zIndex = this.options.zIndex;
     this.visible = false;
+
+    // Create sprite from hand.png asset
+    this.sprite = new Sprite(Assets.get("hand"));
+    this.sprite.anchor.set(0.5, 0.5);
+    this.sprite.scale.set(this.options.scale);
+
+    // Flip horizontally for left hand (since asset is a right hand)
+    if (this.options.isLeftHand) {
+      this.sprite.scale.x = -this.options.scale;
+    }
+
+    this.addChild(this.sprite);
   }
 
   /**
-   * Update cursor position and appearance from a hand pose.
+   * Update cursor position from a hand pose.
    * @param pose - Hand pose from hand tracking (can be null to hide)
    * @param screenWidth - Screen width in pixels
    * @param screenHeight - Screen height in pixels
@@ -61,7 +64,7 @@ export class HandCursor extends Graphics {
     screenHeight: number,
     flipX: boolean = false
   ): void {
-    // If no pose, keep current state (position, color, visibility) unchanged
+    // If no pose, keep current state (position, visibility) unchanged
     if (!pose || !pose.landmarks || pose.landmarks.length === 0) {
       return;
     }
@@ -89,13 +92,6 @@ export class HandCursor extends Graphics {
     }
 
     this.position.set(this.smoothedX, this.smoothedY);
-
-    const color = this.options.colorFn(pose.clench);
-
-    this.clear();
-    this.circle(0, 0, this.options.radius);
-    this.fill(color);
-    this.stroke({ width: this.options.strokeWidth, color: this.options.strokeColor });
   }
 
   /** Set visibility directly */
@@ -107,6 +103,15 @@ export class HandCursor extends Graphics {
   setOptions(options: Partial<HandCursorOptions>): void {
     this.options = { ...this.options, ...options };
     if (options.zIndex !== undefined) this.zIndex = options.zIndex;
+    if (options.scale !== undefined) {
+      this.sprite.scale.set(this.options.scale);
+      if (this.options.isLeftHand) {
+        this.sprite.scale.x = -this.options.scale;
+      }
+    }
+    if (options.isLeftHand !== undefined) {
+      this.sprite.scale.x = this.options.isLeftHand ? -this.options.scale : this.options.scale;
+    }
   }
 
   /** Reset smoothing (call when hand reappears after being lost) */
@@ -115,27 +120,18 @@ export class HandCursor extends Graphics {
   }
 }
 
-/** Create a cursor for the right hand (green→red) */
+/** Create a cursor for the right hand (uses hand.png as-is) */
 export function createRightHandCursor(options: HandCursorOptions = {}): HandCursor {
   return new HandCursor({
-    colorFn: (clench) => {
-      const r = Math.round(255 * clench);
-      const g = Math.round(255 * (1 - clench));
-      return (r << 16) | (g << 8);
-    },
+    isLeftHand: false,
     ...options,
   });
 }
 
-/** Create a cursor for the left hand (blue→purple) */
+/** Create a cursor for the left hand (flips hand.png horizontally) */
 export function createLeftHandCursor(options: HandCursorOptions = {}): HandCursor {
   return new HandCursor({
-    colorFn: (clench) => {
-      const r = Math.round(128 + 127 * clench);
-      const g = Math.round(255 * (1 - clench));
-      const b = Math.round(255 * clench);
-      return (r << 16) | (g << 8) | b;
-    },
+    isLeftHand: true,
     ...options,
   });
 }

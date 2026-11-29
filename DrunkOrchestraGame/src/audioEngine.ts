@@ -74,8 +74,8 @@ const SIM_PITCH_SMOOTHING = 0.8;
 const SIM_VOLUME_SMOOTHING = 0.9;
 
 // Tweak how often random issues appear (lower = faster)
-export const DRIFT_INTERVAL_MIN = 1.0; // Min seconds between random section drifts (lower = faster)
-export const DRIFT_INTERVAL_MAX = 1.8; // Max seconds between random section drifts (lower = faster)
+export const DRIFT_INTERVAL_MIN = 0.3; // Min seconds between random section drifts (lower = faster)
+export const DRIFT_INTERVAL_MAX = 0.8; // Max seconds between random section drifts (lower = faster)
 export const INITIAL_DRIFT_DELAY = 0.2; // Seconds after playback starts before first drift
 export const MAX_CONCURRENT_ISSUES = 5;
 
@@ -85,10 +85,10 @@ export const DRIFT_STRENGTH = {
   pitchCentsMax: 400,
   tempoDeltaMin: 0.4, // e.g. 0.4 -> 60% or 140% speed
   tempoDeltaMax: 0.7, // e.g. 0.7 -> 30% or 170% speed
-  volumeQuietMinDb: -20,
+  volumeQuietMinDb: -15,
   volumeQuietMaxDb: -10,
-  volumeLoudMinDb: 8,
-  volumeLoudMaxDb: 12,
+  volumeLoudMinDb: 6,
+  volumeLoudMaxDb: 8,
 };
 
 export type DriftParameter = "pitch" | "tempo" | "volume";
