@@ -897,16 +897,22 @@ export function createScene(app: Application): Container {
     sprite.texture.source.scaleMode = "nearest";
     sprite.zIndex = 900; // Below speech bubbles but above orchestra
 
-    // Start from bottom of screen, random x position
-    const startX = 80 + Math.random() * (app.screen.width - 160);
+    // Start from bottom of screen, random x position (narrower range near center)
+    const centerX = app.screen.width / 2;
+    const spreadX = 280; // Narrower spread around center
+    const startX = centerX + (Math.random() - 0.5) * spreadX;
     const startY = app.screen.height + 50; // Below screen
 
-    // Target: audience area 1/3 up from bottom (2/3 from top = ~66.7% from top)
-    const targetX = app.screen.width / 2 + (Math.random() - 0.5) * 200;
+    // Target: random x across narrower range near center, 1/3 up from bottom
+    const targetX = centerX + (Math.random() - 0.5) * spreadX;
     const targetY = app.screen.height * (2 / 3); // 1/3 from bottom = 2/3 from top
 
+    // Start large, will shrink during flight
+    const startScale = 2.4 + Math.random() * 1.2; // 2.4-3.6
+    const endScale = 0.8 + Math.random() * 0.4; // 0.8-1.2 at landing
+
     sprite.position.set(startX, startY);
-    sprite.scale.set(2.4 + Math.random() * 1.2); // 3x bigger: was 0.8-1.2, now 2.4-3.6
+    sprite.scale.set(startScale);
     sprite.rotation = (Math.random() - 0.5) * 0.5; // Slight random rotation
 
     scene.addChild(sprite);
@@ -925,15 +931,21 @@ export function createScene(app: Application): Container {
 
     entry.timeline
       .eventCallback("onComplete", () => removeThrownItem(entry))
-      // Arc upward and toward target
+      // Arc upward and toward target, shrinking as they approach
       .to(sprite, {
         x: targetX,
         y: targetY,
         rotation: sprite.rotation + (Math.random() - 0.5) * 2, // Tumble in air
         duration: flightDuration,
         ease: "power2.out",
-      })
-      // Impact: shrink and fade out
+      }, "<")
+      .to(sprite.scale, {
+        x: endScale,
+        y: endScale,
+        duration: flightDuration,
+        ease: "power2.out",
+      }, "<")
+      // Impact: shrink to nothing and fade out
       .to(sprite.scale, {
         x: 0,
         y: 0,
