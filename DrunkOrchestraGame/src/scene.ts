@@ -10,7 +10,7 @@ import {
   type FixResult,
   type SongInfo,
 } from "./audioEngine.ts";
-import { PauseOverlay, SongMenu } from "./overlays.ts";
+import { PauseOverlay, SongMenu, HowToPlayScreen } from "./overlays.ts";
 
 const GESTURE_TO_PARAM: Record<string, DriftParameter> = {
   palm: "pitch",
@@ -95,7 +95,7 @@ function createOrchestraUI(app: Application): OrchestraUI {
   // Gesture display (right hand) - top right
   const gestureStyle = new TextStyle({
     fontFamily: '"Geist Pixel", monospace',
-    fontSize: 48,
+    fontSize: 38,
     fontWeight: "bold",
     fill: 0xf87171,
     stroke: { color: 0x000000, width: 4 },
@@ -104,7 +104,7 @@ function createOrchestraUI(app: Application): OrchestraUI {
 
   const gestureLabelStyle = new TextStyle({
     fontFamily: '"Geist Pixel", monospace',
-    fontSize: 20,
+    fontSize: 16,
     fontWeight: "bold",
     fill: 0xffffff,
     stroke: { color: 0x000000, width: 2 },
@@ -128,7 +128,7 @@ function createOrchestraUI(app: Application): OrchestraUI {
   // Gesture legend
   const legendStyle = new TextStyle({
     fontFamily: '"Geist Pixel", monospace',
-    fontSize: 24,
+    fontSize: 19,
     fill: 0xaaaaaa,
     stroke: { color: 0x000000, width: 2 },
     align: "right",
@@ -138,7 +138,7 @@ function createOrchestraUI(app: Application): OrchestraUI {
   const legendDisplay = new Text({ text: legendText, style: legendStyle });
   legendDisplay.anchor.set(1, 0);
   legendDisplay.x = app.screen.width - 20;
-  legendDisplay.y = 140;
+  legendDisplay.y = 130;
   legendDisplay.roundPixels = true;
   container.addChild(legendDisplay);
 
@@ -1356,6 +1356,22 @@ export function createScene(app: Application): Container {
   );
   scene.addChild(songMenu);
 
+  // How to play screen
+  const showHowToPlay = () => {
+    songMenu.hide();
+    howToPlayScreen.show();
+  };
+  const hideHowToPlay = () => {
+    howToPlayScreen.hide();
+    if (inMenu) {
+      songMenu.show();
+    }
+  };
+  songMenu.setOnHowToPlay(showHowToPlay);
+
+  let howToPlayScreen = new HowToPlayScreen(app.screen.width, app.screen.height, hideHowToPlay);
+  scene.addChild(howToPlayScreen);
+
   // Songs without a part for a section (e.g. no piano) leave that section's bunnies idle.
   const applyAvailableSections = () => {
     for (let i = 0; i < SECTION_INSTRUMENTS.length; i++) {
@@ -1464,6 +1480,7 @@ export function createScene(app: Application): Container {
 
     songMenu.resize(app.screen.width, app.screen.height);
     pauseOverlay.resize(app.screen.width, app.screen.height);
+    howToPlayScreen.resize(app.screen.width, app.screen.height);
 
     // Recreate game over screen for new dimensions
     gameOverScreen.destroy();
@@ -1474,6 +1491,11 @@ export function createScene(app: Application): Container {
     winScreen.destroy();
     winScreen = new WinScreen(app.screen.width, app.screen.height, returnToSongMenu);
     scene.addChild(winScreen);
+
+    // Recreate how to play screen for new dimensions
+    howToPlayScreen.destroy();
+    howToPlayScreen = new HowToPlayScreen(app.screen.width, app.screen.height, hideHowToPlay);
+    scene.addChild(howToPlayScreen);
   };
 
   app.renderer.on("resize", resize);
@@ -1497,6 +1519,7 @@ export function createScene(app: Application): Container {
     retentionMeter.destroy();
     gameOverScreen.destroy();
     winScreen.destroy();
+    howToPlayScreen.destroy();
     songMenu.destroy();
     pauseOverlay.destroy({ children: true });
     Container.prototype.destroy.call(scene);
