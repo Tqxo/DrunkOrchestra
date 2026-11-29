@@ -212,7 +212,7 @@ export function createScene(app: Application): Container {
   bg.width = app.screen.width;
   bg.height = app.screen.height;
   bg.texture.source.scaleMode = "nearest";
-  
+
   // let crowd_sprites = ["crowd-center", "crowd-left", "crowd-right"];
   // for (const sprite of crowd_sprite) {
     
@@ -326,6 +326,7 @@ export function createScene(app: Application): Container {
       await audioEngine.start(false);
       audioStarted = true;
       audienceTimer = AUDIENCE_START_DELAY; // give the crowd a moment before it reacts
+      happySeconds = 0; // good items wait GOOD_PROJECTILE_DELAY seconds into each song
       updateAudioStatus();
     } catch (err) {
       console.warn("Waiting for user gesture to start audio:", err);
@@ -896,6 +897,11 @@ export function createScene(app: Application): Container {
   // part is kept clear because the section's issue text sits there). They shrink out on impact.
   const AUDIENCE_THROW_HAPPY_AT = 75; // meter value at or above which crowd throws flowers/money
   const AUDIENCE_THROW_ANGRY_AT = 25; // meter value at or below which crowd throws tomatoes/chairs
+  // Seconds the crowd must stay happy (at or above AUDIENCE_THROW_HAPPY_AT) before it starts
+  // throwing "good" items (flowers/money). Counted only while a song plays; restarts at 0
+  // whenever a song starts or the crowd drops below the happy threshold. Bad items
+  // (tomatoes/chairs) are not delayed.
+  const GOOD_PROJECTILE_DELAY = 5;
   const AUDIENCE_MAX_THROWN_ITEMS = 8; // max concurrent thrown items
   const CHAIR_SIZE_MULT = 1.35; // chairs are drawn a bit bigger than the other items
 
@@ -920,6 +926,7 @@ export function createScene(app: Application): Container {
   }
   const thrownItems: ThrownItem[] = [];
   let throwTimer = 0;
+  let happySeconds = 0; // how long the crowd has been happy without a break (see GOOD_PROJECTILE_DELAY)
 
   const pickThrowKind = (happy: boolean): ThrowKind => {
     if (happy) {
@@ -1060,9 +1067,17 @@ export function createScene(app: Application): Container {
   const updateThrownItems = (dt: number): void => {
     const satisfaction = retentionMeter.getValue();
 
+    // Track how long the crowd has been happy without a break.
+    happySeconds = satisfaction >= AUDIENCE_THROW_HAPPY_AT ? happySeconds + dt : 0;
+
     throwTimer -= dt;
     if (throwTimer <= 0) {
       if (satisfaction >= AUDIENCE_THROW_HAPPY_AT) {
+        if (happySeconds < GOOD_PROJECTILE_DELAY) {
+          // Happy, but not for long enough yet; check again shortly.
+          throwTimer = 0.3;
+          return;
+        }
         // Happy crowd throws flowers/money - more often when very happy
         const joy = (satisfaction - AUDIENCE_THROW_HAPPY_AT) / (100 - AUDIENCE_THROW_HAPPY_AT); // 0..1
         const delay = 1.5 - joy * 1.0 + Math.random() * 0.8; // 0.5s to 1.5s
@@ -1278,6 +1293,7 @@ export function createScene(app: Application): Container {
     clearThrownItems();
     audienceTimer = AUDIENCE_START_DELAY;
     throwTimer = 0;
+    happySeconds = 0;
 
     // Re-enable bunnies and reset positions
     repositionStage();
@@ -1435,7 +1451,7 @@ export function createScene(app: Application): Container {
     left.width = app.screen.width;
     left.height = app.screen.height;
 
-    
+   
     audioStatusText.x = app.screen.width / 2;
     audioStatusText.y = app.screen.height - 32;
 
