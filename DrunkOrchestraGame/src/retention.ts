@@ -4,6 +4,7 @@ import { Container, Graphics, Text, TextStyle, Ticker } from "pixi.js";
 // Default drain/fill rates (per second) - adjust these to tune game difficulty
 export const DEFAULT_DRAIN_RATE = 8; // How fast audience leaves when issues exist
 export const DEFAULT_FILL_RATE = 20; // How fast audience returns when issues fixed
+export const DEFAULT_CLEAR_BONUS = 5; // Bonus retention when all issues in a section are cleared (instant)
 
 export interface RetentionMeterOptions {
   x: number;
@@ -25,12 +26,12 @@ export class RetentionMeter extends Container {
   private _label!: Text;
   private _valueLabel!: Text;
 
-  private _value: number;
-  private _minValue: number;
-  private _maxValue: number;
+  private _value: number;        // Internal value (can exceed display max for buffer)
+  private _minValue: number;     // Game over threshold (0)
+  private _displayMaxValue: number; // Visual cap (100%)
   private _drainRate: number;
   private _fillRate: number;
-  private _targetValue: number;
+  private _targetValue: number;  // Smooth interpolation target
   private _gameOver: boolean = false;
   private _paused: boolean = false;
   private _gameOverCallback?: () => void;
@@ -53,10 +54,10 @@ export class RetentionMeter extends Container {
     this._barX = options.x;
     this._barY = options.y;
     this._minValue = options.minValue ?? 0;
-    this._maxValue = options.maxValue ?? 100;
+    this._displayMaxValue = options.maxValue ?? 100; // Visual cap
     this._drainRate = options.drainRate ?? DEFAULT_DRAIN_RATE;
     this._fillRate = options.fillRate ?? DEFAULT_FILL_RATE;
-    this._value = Math.min(Math.max(options.initialValue ?? this._maxValue, this._minValue), this._maxValue);
+    this._value = options.initialValue ?? this._displayMaxValue;
     this._targetValue = this._value;
 
     this._setupVisuals();
@@ -132,7 +133,8 @@ export class RetentionMeter extends Container {
     const diff = this._targetValue - this._value;
     const speed = diff > 0 ? this._fillRate : this._drainRate;
     this._value += Math.sign(diff) * Math.min(Math.abs(diff), speed * dt);
-    this._value = Math.min(Math.max(this._value, this._minValue), this._maxValue);
+    // Allow internal value to exceed display max for buffer, but never go below min
+    this._value = Math.max(this._value, this._minValue);
 
     // Update pulse phase for animations
     this._pulsePhase += dt * 3;
@@ -162,7 +164,9 @@ export class RetentionMeter extends Container {
   }
 
   private _spawnParticles(): void {
-    const fillHeight = (this._value / this._maxValue) * this._barHeight;
+    // Use display max for visual calculations
+    const displayValue = Math.min(this._value, this._displayMaxValue);
+    const fillHeight = (displayValue / this._displayMaxValue) * this._barHeight;
     const fillY = this._barY + this._barHeight - fillHeight;
 
     for (let i = 0; i < 3; i++) {
@@ -193,7 +197,9 @@ export class RetentionMeter extends Container {
   }
 
   private _updateVisuals(): void {
-    const ratio = (this._value - this._minValue) / (this._maxValue - this._minValue);
+    // Use display max for visual calculations (capped at 100%)
+    const displayValue = Math.min(this._value, this._displayMaxValue);
+    const ratio = (displayValue - this._minValue) / (this._displayMaxValue - this._minValue);
     const fillHeight = ratio * this._barHeight;
     const fillY = this._barY + this._barHeight - fillHeight;
 
@@ -229,8 +235,8 @@ export class RetentionMeter extends Container {
       this._particles.fill({ color: p.color, alpha });
     }
 
-    // Update value label
-    this._valueLabel.text = `${Math.round(this._value)}%`;
+    // Update value label (show capped display value)
+    this._valueLabel.text = `${Math.round(displayValue)}%`;
     this._valueLabel.style.fill = ratio > 0.6 ? 0x00ff88 : ratio > 0.3 ? 0xffaa00 : 0xff6666;
 
     // Pulse the label when low
@@ -251,11 +257,24 @@ export class RetentionMeter extends Container {
   }
 
   public setValue(value: number): void {
-    this._targetValue = Math.min(Math.max(value, this._minValue), this._maxValue);
+    // Clamp target to display range for smooth interpolation
+    this._targetValue = Math.min(Math.max(value, this._minValue), this._displayMaxValue);
   }
 
+  /** Get the internal value (can exceed display max for buffer) */
   public getValue(): number {
     return this._value;
+  }
+
+  /** Get the display value (capped at display max) */
+  public getDisplayValue(): number {
+    return Math.min(this._value, this._displayMaxValue);
+  }
+
+  /** Add retention instantly (bypasses smooth interpolation, can exceed display max) */
+  public addRetention(amount: number): void {
+    this._value += amount;
+    this._targetValue = Math.min(this._targetValue + amount, this._displayMaxValue);
   }
 
   public setDrainRate(rate: number): void {
@@ -275,8 +294,8 @@ export class RetentionMeter extends Container {
   }
 
   public reset(): void {
-    this._value = this._maxValue;
-    this._targetValue = this._maxValue;
+    this._value = this._displayMaxValue;
+    this._targetValue = this._displayMaxValue;
     this._gameOver = false;
     this._warningFlash = 0;
     this._particleData = [];

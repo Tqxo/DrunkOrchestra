@@ -2,7 +2,7 @@ import { GlowFilter } from "pixi-filters";
 import { Container, Sprite, AnimatedSprite, Assets, type Application, Text, TextStyle, Graphics, type Ticker, type Texture } from "pixi.js";
 import gsap from "gsap";
 import * as Tone from "tone";
-import { RetentionMeter, DebugSliders, GameOverScreen, DEFAULT_DRAIN_RATE, DEFAULT_FILL_RATE } from "./retention.ts";
+import { RetentionMeter, DebugSliders, GameOverScreen, DEFAULT_DRAIN_RATE, DEFAULT_FILL_RATE, DEFAULT_CLEAR_BONUS } from "./retention.ts";
 import {
   OrchestraAudioEngine,
   SONGS,
@@ -524,6 +524,7 @@ export function createScene(app: Application): Container {
   const sectionLabels: Text[] = [];
   const issueBadges: Text[] = [];
   const fixedTimers: Array<ReturnType<typeof setTimeout> | null> = [null, null, null, null, null];
+  const previousIssueCounts: number[] = [0, 0, 0, 0, 0]; // Track previous issue count per section
 
   const issueBadgeStyle = new TextStyle({
     fontFamily: '"Geist Pixel", monospace',
@@ -891,6 +892,15 @@ export function createScene(app: Application): Container {
     const badge = issueBadges[sectionIndex];
     const group = bunnyGroups[sectionIndex];
     if (!badge || !group) return;
+
+    const prevCount = previousIssueCounts[sectionIndex];
+    const currentCount = issues.length;
+
+    // If issues were present and now cleared, add retention bonus instantly
+    if (prevCount > 0 && currentCount === 0) {
+      retentionMeter.addRetention(DEFAULT_CLEAR_BONUS);
+    }
+    previousIssueCounts[sectionIndex] = currentCount;
 
     if (issues.length > 0) {
       if (fixedTimers[sectionIndex]) {
