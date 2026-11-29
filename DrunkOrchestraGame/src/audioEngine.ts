@@ -85,10 +85,10 @@ export const DRIFT_STRENGTH = {
   pitchCentsMax: 400,
   tempoDeltaMin: 0.4, // e.g. 0.4 -> 60% or 140% speed
   tempoDeltaMax: 0.7, // e.g. 0.7 -> 30% or 170% speed
-  volumeQuietMinDb: -20,
+  volumeQuietMinDb: -15,
   volumeQuietMaxDb: -10,
-  volumeLoudMinDb: 8,
-  volumeLoudMaxDb: 12,
+  volumeLoudMinDb: 6,
+  volumeLoudMaxDb: 8,
 };
 
 export type DriftParameter = "pitch" | "tempo" | "volume";
