@@ -495,6 +495,8 @@ export class GameOverScreen extends Container {
   private _bg!: Graphics;
   private _title!: Text;
   private _message!: Text;
+  private _result!: Text;
+  private _highScore!: Text;
   private _retryButton!: Container;
   private _onRetry: () => void;
   private _isVisible: boolean = false;
@@ -529,8 +531,41 @@ export class GameOverScreen extends Container {
     this._title = new Text({ text: "AUDIENCE LOST", style: titleStyle });
     this._title.anchor.set(0.5);
     this._title.x = appWidth / 2;
-    this._title.y = appHeight / 2 - 80;
+    this._title.y = appHeight / 2 - 130;
     this.addChild(this._title);
+
+    // Run result: time survived, then either "HIGH SCORE REACHED!" or the song's best time
+    this._result = new Text({
+      text: "",
+      style: new TextStyle({
+        fontFamily: '"Geist Pixel", monospace',
+        fontSize: 30,
+        fontWeight: "bold",
+        fill: 0xffffff,
+        stroke: { color: 0x000000, width: 4 },
+        align: "center",
+      }),
+    });
+    this._result.anchor.set(0.5);
+    this._result.x = appWidth / 2;
+    this._result.y = appHeight / 2 - 55;
+    this.addChild(this._result);
+
+    this._highScore = new Text({
+      text: "",
+      style: new TextStyle({
+        fontFamily: '"Geist Pixel", monospace',
+        fontSize: 22,
+        fontWeight: "bold",
+        fill: 0xaaaaaa,
+        stroke: { color: 0x000000, width: 3 },
+        align: "center",
+      }),
+    });
+    this._highScore.anchor.set(0.5);
+    this._highScore.x = appWidth / 2;
+    this._highScore.y = appHeight / 2 - 18;
+    this.addChild(this._highScore);
 
     // Message
     const messageStyle = new TextStyle({
@@ -543,7 +578,7 @@ export class GameOverScreen extends Container {
     this._message = new Text({ text: "The crowd has left the venue...\nPick a song to try again", style: messageStyle });
     this._message.anchor.set(0.5);
     this._message.x = appWidth / 2;
-    this._message.y = appHeight / 2 + 40;
+    this._message.y = appHeight / 2 + 45;
     this.addChild(this._message);
 
     // Retry button
@@ -593,6 +628,19 @@ export class GameOverScreen extends Container {
     this.alpha = 0;
   }
 
+  /**
+   * Sets the run summary shown under the title.
+   * @param survived the time survived, e.g. "01:23 (45%)"
+   * @param newHighScore whether this run beat the song's previous best
+   * @param best the song's best time after this run, e.g. "02:10"
+   */
+  public setResult(survived: string, newHighScore: boolean, best: string): void {
+    this._result.text = `Survived ${survived}`;
+    this._result.style.fill = newHighScore ? 0x4ade80 : 0xffffff;
+    this._highScore.text = newHighScore ? "HIGH SCORE REACHED!" : `Best: ${best}`;
+    this._highScore.style.fill = newHighScore ? 0x4ade80 : 0xaaaaaa;
+  }
+
   public show(): void {
     this._isVisible = true;
     this.eventMode = "static"; // Enable interaction when shown
@@ -612,6 +660,8 @@ export class GameOverScreen extends Container {
       this.alpha = eased;
       this._title.scale.set(0.5 + 0.5 * eased);
       this._message.alpha = eased;
+      this._result.alpha = eased;
+      this._highScore.alpha = eased;
       this._retryButton.alpha = eased;
       this._retryButton.y = this._appHeight / 2 + 130 - 30 * (1 - eased);
 

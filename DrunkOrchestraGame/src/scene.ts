@@ -279,6 +279,157 @@ export function createScene(app: Application): Container {
   let inMenu = true; // song-selection screen is up
   let paused = false; // Esc pause is active
 
+  // --- Song timer & high scores -----------------------------------------------
+  // Bottom right shows "MM:SS (PP%)": time survived this run and how far through the
+  // song it is. Each song's best time survived is kept in localStorage. The timer turns
+  // green once this run beats the song's previous best.
+  const HIGH_SCORE_STORAGE_KEY = "drunkOrchestra.highScores";
+  const TIMER_COLOR = 0xffffff;
+  const TIMER_HIGH_SCORE_COLOR = 0x4ade80;
+
+  /** songId -> best time survived, in whole seconds. */
+  const highScores: Record<string, number> = (() => {
+    try {
+      const parsed: unknown = JSON.parse(localStorage.getItem(HIGH_SCORE_STORAGE_KEY) ?? "{}");
+      return parsed && typeof parsed === "object" ? (parsed as Record<string, number>) : {};
+    } catch {
+      return {}; // storage blocked or corrupt: start fresh
+    }
+  })();
+
+  const getHighScore = (songId: string): number => {
+    const best = highScores[songId];
+    return typeof best === "number" && Number.isFinite(best) && best > 0 ? best : 0;
+  };
+
+  const saveHighScore = (songId: string, seconds: number) => {
+    highScores[songId] = seconds;
+    try {
+      localStorage.setItem(HIGH_SCORE_STORAGE_KEY, JSON.stringify(highScores));
+    } catch {
+      // Storage unavailable (e.g. private mode): the score still counts for this session.
+    }
+  };
+
+  /** Whole seconds as MM:SS (minutes keep counting past 59, e.g. 61:05). */
+  const formatTime = (seconds: number): string => {
+    const total = Math.max(0, Math.floor(seconds));
+    const mm = String(Math.floor(total / 60)).padStart(2, "0");
+    const ss = String(total % 60).padStart(2, "0");
+    return `${mm}:${ss}`;
+  };
+
+  /** Percentage through the song, rounded down. */
+  const formatProgress = (progress: number): string =>
+    `${Math.floor(Math.min(1, Math.max(0, progress)) * 100)}%`;
+
+  let runActive = false; // a run is being timed (from song start until game over / song end)
+  let runPreviousBest = 0; // the song's best before this run started (0 = none yet)
+  let runBeatBest = false; // this run has beaten runPreviousBest
+  let lastRunNewHighScore = false; // the run that just ended set a new high score
+  let lastRunResult: { survived: string; newHighScore: boolean; best: string } | null = null;
+
+  const timerStyle = new TextStyle({
+    fontFamily: '"Geist Pixel", monospace',
+    fontSize: 20,
+    fontWeight: "bold",
+    fill: TIMER_COLOR,
+    stroke: { color: 0x000000, width: 4 },
+    align: "right",
+  });
+  const timerText = new Text({ text: "00:00 (0%)", style: timerStyle });
+  timerText.anchor.set(1, 0.5);
+  timerText.zIndex = 1000;
+  timerText.visible = false;
+  scene.addChild(timerText);
+
+  const bestTimeText = new Text({
+    text: "",
+    style: new TextStyle({
+      fontFamily: '"Geist Pixel", monospace',
+      fontSize: 13,
+      fontWeight: "bold",
+      fill: 0xaaaaaa,
+      stroke: { color: 0x000000, width: 3 },
+      align: "right",
+    }),
+  });
+  bestTimeText.anchor.set(1, 0.5);
+  bestTimeText.zIndex = 1000;
+  bestTimeText.visible = false;
+  scene.addChild(bestTimeText);
+
+  const positionTimer = () => {
+    timerText.position.set(app.screen.width - 20, app.screen.height - 32);
+    bestTimeText.position.set(app.screen.width - 20, app.screen.height - 56);
+  };
+  positionTimer();
+
+  /** Refreshes the timer; runs every frame (see app.ticker below). */
+  const updateTimer = () => {
+    if (!currentSong || inMenu) {
+      timerText.visible = false;
+      bestTimeText.visible = false;
+      return;
+    }
+    // Before this song's first start (e.g. while it loads) the engine still holds the
+    // previous run's frozen values, so show a fresh 00:00 (0%) instead.
+    const elapsed = audioStarted ? audioEngine.getElapsedSeconds() : 0;
+    const progress = audioStarted ? audioEngine.getProgress() : 0;
+    if (runActive && !runBeatBest && runPreviousBest > 0 && Math.floor(elapsed) > runPreviousBest) {
+      runBeatBest = true;
+    }
+
+    const text = `${formatTime(elapsed)} (${formatProgress(progress)})`;
+    if (timerText.text !== text) timerText.text = text;
+    const color = runBeatBest ? TIMER_HIGH_SCORE_COLOR : TIMER_COLOR;
+    if (timerText.style.fill !== color) timerText.style.fill = color;
+
+    const best = getHighScore(currentSong.id);
+    const bestText = `BEST ${best > 0 ? formatTime(best) : "--:--"}`;
+    if (bestTimeText.text !== bestText) bestTimeText.text = bestText;
+
+    timerText.visible = true;
+    bestTimeText.visible = true;
+  };
+  app.ticker.add(updateTimer);
+
+  /** Starts timing a run of the current song (call right after the song starts). */
+  const beginRun = () => {
+    runActive = !!currentSong;
+    runPreviousBest = currentSong ? getHighScore(currentSong.id) : 0;
+    runBeatBest = false;
+    lastRunNewHighScore = false;
+    lastRunResult = null;
+  };
+
+  /**
+   * Ends the run (on game over or when the song finishes): saves a new best for the
+   * song if this run lasted longer, and returns the summary for the game over screen.
+   * Call after audioEngine.stop() so the time and progress are frozen.
+   */
+  const finishRun = () => {
+    if (!runActive || !currentSong) return lastRunResult;
+    runActive = false;
+
+    const survivedSeconds = Math.floor(audioEngine.getElapsedSeconds());
+    const previousBest = getHighScore(currentSong.id);
+    if (survivedSeconds > previousBest) {
+      saveHighScore(currentSong.id, survivedSeconds);
+    }
+    // Only counts as "reached" when there was an earlier best to beat.
+    const newHighScore = previousBest > 0 && survivedSeconds > previousBest;
+    runBeatBest = newHighScore; // keep the timer green/white consistent with the result
+    lastRunNewHighScore = newHighScore;
+    lastRunResult = {
+      survived: `${formatTime(survivedSeconds)} (${formatProgress(audioEngine.getProgress())})`,
+      newHighScore,
+      best: formatTime(getHighScore(currentSong.id)),
+    };
+    updateTimer();
+    return lastRunResult;
+  };
+
   // Audio status bar at bottom center
   const audioStatusStyle = new TextStyle({
     fontFamily: '"Geist Pixel", monospace',
@@ -313,7 +464,9 @@ export function createScene(app: Application): Container {
     } else if (retentionMeter.isGameOver()) {
       audioStatusText.text = `■ ${title} — the show's over`;
     } else if (audioStarted) {
-      audioStatusText.text = `■ ${title} finished (click to replay)`;
+      audioStatusText.text = lastRunNewHighScore
+        ? `■ ${title} finished — HIGH SCORE REACHED! (click to replay)`
+        : `■ ${title} finished (click to replay)`;
     } else {
       audioStatusText.text = `♪ ${title} ready — click anywhere to start`;
     }
@@ -325,6 +478,7 @@ export function createScene(app: Application): Container {
     try {
       await audioEngine.start(false);
       audioStarted = true;
+      beginRun();
       audienceTimer = AUDIENCE_START_DELAY; // give the crowd a moment before it reacts
       happySeconds = 0; // good items wait GOOD_PROJECTILE_DELAY seconds into each song
       updateAudioStatus();
@@ -1316,8 +1470,17 @@ export function createScene(app: Application): Container {
   let gameOverScreen = new GameOverScreen(app.screen.width, app.screen.height, returnToSongMenu);
   scene.addChild(gameOverScreen);
 
+  // Song played through to the end: that's the longest possible run for this song.
+  audioEngine.onSongEnd = () => {
+    if (audioDisposed) return;
+    finishRun();
+    updateAudioStatus();
+  };
+
   retentionMeter.setGameOverCallback(() => {
-    audioEngine.stop();
+    audioEngine.stop(); // freezes the run's time and progress
+    const result = finishRun();
+    if (result) gameOverScreen.setResult(result.survived, result.newHighScore, result.best);
     updateAudioStatus();
     gameOverScreen.show();
     clearThrownItems();
@@ -1470,6 +1633,7 @@ export function createScene(app: Application): Container {
    
     audioStatusText.x = app.screen.width / 2;
     audioStatusText.y = app.screen.height - 32;
+    positionTimer();
 
     repositionStage();
 
@@ -1486,6 +1650,13 @@ export function createScene(app: Application): Container {
     gameOverScreen.destroy();
     gameOverScreen = new GameOverScreen(app.screen.width, app.screen.height, returnToSongMenu);
     scene.addChild(gameOverScreen);
+    // Resizing during game over must not lose the game over screen or its result.
+    if (retentionMeter.isGameOver()) {
+      if (lastRunResult) {
+        gameOverScreen.setResult(lastRunResult.survived, lastRunResult.newHighScore, lastRunResult.best);
+      }
+      gameOverScreen.show();
+    }
 
     // Recreate win screen for new dimensions
     winScreen.destroy();
@@ -1504,6 +1675,8 @@ export function createScene(app: Application): Container {
   scene.destroy = () => {
     audioDisposed = true;
     app.ticker.remove(onTick);
+    app.ticker.remove(updateTimer);
+    audioEngine.onSongEnd = undefined;
     window.removeEventListener("pointerdown", onFirstGesture);
     window.removeEventListener("keydown", onFirstGesture);
     window.removeEventListener("keydown", onKeyDown);
