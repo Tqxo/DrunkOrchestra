@@ -2,7 +2,7 @@ import { GlowFilter } from "pixi-filters";
 import { Container, Sprite, Assets, type Application, Text, TextStyle, Graphics, type Ticker } from "pixi.js";
 import gsap from "gsap";
 import * as Tone from "tone";
-import { RetentionMeter, DebugSliders, GameOverScreen } from "./retention.ts";
+import { RetentionMeter, DebugSliders, GameOverScreen, DEFAULT_DRAIN_RATE, DEFAULT_FILL_RATE } from "./retention.ts";
 import {
   OrchestraAudioEngine,
   SONGS,
@@ -227,8 +227,8 @@ export function createScene(app: Application): Container {
     initialValue: 100,
     minValue: 0,
     maxValue: 100,
-    drainRate: 8, // per second
-    fillRate: 20, // per second
+    drainRate: DEFAULT_DRAIN_RATE,
+    fillRate: DEFAULT_FILL_RATE,
   });
 
   scene.addChild(retentionMeter);
@@ -708,11 +708,11 @@ export function createScene(app: Application): Container {
     retentionMeter.setValue(v);
   });
 
-  debugSliders.addSlider("drainRate", "Drain Rate", 0, 30, 8, (v) => {
+  debugSliders.addSlider("drainRate", "Drain Rate", 0, 30, DEFAULT_DRAIN_RATE, (v) => {
     retentionMeter.setDrainRate(v);
   });
 
-  debugSliders.addSlider("fillRate", "Fill Rate", 0, 50, 20, (v) => {
+  debugSliders.addSlider("fillRate", "Fill Rate", 0, 50, DEFAULT_FILL_RATE, (v) => {
     retentionMeter.setFillRate(v);
   });
 
@@ -749,8 +749,8 @@ export function createScene(app: Application): Container {
 
     // Reset debug sliders to match
     debugSliders.setSliderValue("retention", 100);
-    debugSliders.setSliderValue("drainRate", 8);
-    debugSliders.setSliderValue("fillRate", 20);
+    debugSliders.setSliderValue("drainRate", DEFAULT_DRAIN_RATE);
+    debugSliders.setSliderValue("fillRate", DEFAULT_FILL_RATE);
 
     // Restart the current song
     void tryStartAudio();

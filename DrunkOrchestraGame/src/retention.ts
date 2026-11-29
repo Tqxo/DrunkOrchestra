@@ -1,5 +1,10 @@
 import { Container, Graphics, Text, TextStyle, Ticker } from "pixi.js";
 
+// --- Retention Bar Tuning Constants ----------------------------------------------
+// Default drain/fill rates (per second) - adjust these to tune game difficulty
+export const DEFAULT_DRAIN_RATE = 8; // How fast audience leaves when issues exist
+export const DEFAULT_FILL_RATE = 20; // How fast audience returns when issues fixed
+
 export interface RetentionMeterOptions {
   x: number;
   y: number;
@@ -49,8 +54,8 @@ export class RetentionMeter extends Container {
     this._barY = options.y;
     this._minValue = options.minValue ?? 0;
     this._maxValue = options.maxValue ?? 100;
-    this._drainRate = options.drainRate ?? 5; // 5 per second
-    this._fillRate = options.fillRate ?? 10; // 10 per second
+    this._drainRate = options.drainRate ?? DEFAULT_DRAIN_RATE;
+    this._fillRate = options.fillRate ?? DEFAULT_FILL_RATE;
     this._value = Math.min(Math.max(options.initialValue ?? this._maxValue, this._minValue), this._maxValue);
     this._targetValue = this._value;
 
