@@ -1,5 +1,5 @@
 import { GlowFilter } from "pixi-filters";
-import { Container, Sprite, Assets, type Application, Text, TextStyle, Graphics, type Ticker } from "pixi.js";
+import { Container, Sprite, AnimatedSprite, Assets, type Application, Text, TextStyle, Graphics, type Ticker } from "pixi.js";
 import gsap from "gsap";
 import * as Tone from "tone";
 import { RetentionMeter, DebugSliders, GameOverScreen, DEFAULT_DRAIN_RATE, DEFAULT_FILL_RATE } from "./retention.ts";
@@ -207,6 +207,18 @@ export function createScene(app: Application): Container {
   bg.width = app.screen.width;
   bg.height = app.screen.height;
   bg.texture.source.scaleMode = "nearest";
+  // let instruments = [];
+
+  // addPlayer(scene, instruments, "viola", ["upstroke", "downstroke"], 100, 100);
+  // addPlayer(scene, instruments, "viola", ["upstroke", "downstroke"], -100, 100);
+  // addPlayer(scene, instruments, "oboe", ["play"], -200, 100);
+
+  // setInterval(() => {
+  //   for (const player of instruments) {
+  //    player.playInstrument();
+  //   }
+  // }, 1000);
+
   scene.addChild(bg);
 
   // Orchestra UI (section + gesture displays)
@@ -318,11 +330,11 @@ export function createScene(app: Application): Container {
   // Create 5 orchestra section groups of bunnies arranged in a stage arc
   const BUNNY_BASE_SCALE = 1.35;
   const BUNNY_CLUSTER_OFFSETS = [
-    { dx: -26, dy: -16 },
-    { dx: 0, dy: -20 },
-    { dx: 26, dy: -16 },
-    { dx: -15, dy: 12 },
-    { dx: 15, dy: 12 },
+    { dx: -26, dy: -16, instrument: "oboe" },
+    { dx: 0, dy: -20 , instrument: "oboe"},
+    { dx: 26, dy: -16 , instrument: "oboe"},
+    { dx: -15, dy: 12 , instrument: "oboe"},
+    { dx: 15, dy: 12 , instrument: "oboe"},
   ] as const;
 
   const getGroupCenter = (index: number, width: number, height: number) => {
@@ -363,7 +375,9 @@ export function createScene(app: Application): Container {
     const group: BunnyMember[] = [];
 
     for (const offset of BUNNY_CLUSTER_OFFSETS) {
-      const bunny = new Sprite(bunnyTexture);
+      console.log(offset.sprite);
+      console.log(offset);
+      const bunny = new AnimatedSprite(Assets.get(offset.instrument).animations["idle"]);; //123456789
       bunny.anchor.set(0.5);
       bunny.texture.source.scaleMode = "nearest";
       bunny.x = groupCenter.x + offset.dx;
@@ -371,6 +385,19 @@ export function createScene(app: Application): Container {
       bunny.scale.set(BUNNY_BASE_SCALE);
       bunny.eventMode = "static";
       bunny.cursor = "pointer";
+
+      bunny.animationSpeed = 0.2;
+      bunny.loop = false;
+
+      bunny.currentAnim = 0;
+
+      bunny.playInstrument = function() {
+       console.log(this);
+       this.textures = Assets.get(sprite).animations[anims[this.currentAnim]];
+       this.play();
+       this.currentAnim = (this.currentAnim + 1) % anims.length;
+       console.log(this.currentAnim);
+      }
 
       const glowFilter = new GlowFilter();
       glowFilter.outerStrength = 0;
@@ -866,6 +893,13 @@ export function createScene(app: Application): Container {
     bg.width = app.screen.width;
     bg.height = app.screen.height;
 
+    // pixelScale = bg.scale.x;
+    
+    // for (const player of instruments) {
+    //  player.scale.set(pixelscale);
+    // }
+
+    
     audioStatusText.x = app.screen.width / 2;
     audioStatusText.y = app.screen.height - 32;
 
@@ -917,4 +951,28 @@ export function createScene(app: Application): Container {
   (scene as any).audioEngine = audioEngine;
 
   return scene;
-}
+} 
+ 
+// function addPlayer(scene, instruments, sprite, anims, x, y) {
+//   const player = new AnimatedSprite(Assets.get(sprite).animations["idle"]);
+
+//   player.animationSpeed = 0.2;
+//   player.loop = false;
+
+//   player.currentAnim = 0;
+//   console.log(player.currentAnim);
+//   player.playInstrument = function() {
+//    console.log(this);
+//    this.textures = Assets.get(sprite).animations[anims[this.currentAnim]];
+//    this.play();
+//    this.currentAnim = (this.currentAnim + 1) % anims.length;
+//    console.log(this.currentAnim);
+//   }
+
+//   player.position = { x : x, y : y };
+//   player.texture.source.scaleMode = "nearest";
+
+//   instruments.push(player);
+//   scene.addChild(player);
+//   return player;
+// }
