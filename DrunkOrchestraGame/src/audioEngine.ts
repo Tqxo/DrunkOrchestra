@@ -74,9 +74,9 @@ const SIM_PITCH_SMOOTHING = 0.8;
 const SIM_VOLUME_SMOOTHING = 0.9;
 
 // Tweak how often random issues appear (lower = faster)
-export const DRIFT_INTERVAL_MIN = 0.3; // Min seconds between random section drifts (lower = faster)
+export const DRIFT_INTERVAL_MIN = 0.5; // Min seconds between random section drifts (lower = faster)
 export const DRIFT_INTERVAL_MAX = 0.8; // Max seconds between random section drifts (lower = faster)
-export const INITIAL_DRIFT_DELAY = 0.2; // Seconds after playback starts before first drift
+export const INITIAL_DRIFT_DELAY = 2.0; // Seconds after playback starts before first drift
 export const MAX_CONCURRENT_ISSUES = 5;
 
 // Tweak how strong pitch, tempo, and volume drifts are
