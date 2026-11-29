@@ -464,7 +464,10 @@ export class OrchestraAudioEngine {
 
   private createTrack(partId: string, data: MidiJSON): OrchestraTrack {
     const cfg = PART_SAMPLER_CONFIGS[partId] ?? DEFAULT_SAMPLER_CONFIG;
-    const baseUrl = `./samples/${cfg.instrument}/`;
+    // Anchor to Vite's base path. A page-relative "./samples/" breaks when the page is
+    // opened as /DrunkOrchestra (no trailing slash), because it resolves to /samples/.
+    const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
+    const baseUrl = `${base}samples/${cfg.instrument}/`;
     const sampler = new Tone.Sampler({ urls: cfg.urls, baseUrl });
 
     const dyn = new Tone.Gain(1);
