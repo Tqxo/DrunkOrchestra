@@ -212,9 +212,39 @@ export function createScene(app: Application): Container {
   bg.width = app.screen.width;
   bg.height = app.screen.height;
   bg.texture.source.scaleMode = "nearest";
-  // let instruments = [];
 
-  scene.addChild(bg);
+  // let crowd_sprites = ["crowd-center", "crowd-left", "crowd-right"];
+  // for (const sprite of crowd_sprite) {
+    
+  // }
+  const center = Sprite.from(Assets.get("crowd-center"));
+  center.width = app.screen.width;
+  center.height = app.screen.height;
+  center.texture.source.scaleMode = "nearest";
+
+  const right = Sprite.from(Assets.get("crowd-right"));
+  right.width = app.screen.width;
+  right.height = app.screen.height;
+  right.texture.source.scaleMode = "nearest";
+  
+  const left = Sprite.from(Assets.get("crowd-left"));
+  left.width = app.screen.width;
+  left.height = app.screen.height;
+  left.texture.source.scaleMode = "nearest";
+
+  let elapsed = 0;
+  
+  app.ticker.add((ticker) => {
+    const dt = ticker.deltaTime / 60; // Frame delta in seconds
+    elapsed += dt;
+
+    right.y = Math.sin(elapsed * 1.8) * 20 + 20;
+    center.y = Math.sin(elapsed * 2) * 20 + 20;
+    left.y = Math.sin(elapsed * 2.2) * 20 + 20;
+  });
+
+
+  scene.addChild(bg, center, right, left);
 
   // Orchestra UI (section + gesture displays)
   const orchestraUI = createOrchestraUI(app);
@@ -1393,13 +1423,14 @@ export function createScene(app: Application): Container {
     bg.width = app.screen.width;
     bg.height = app.screen.height;
 
-    // pixelScale = bg.scale.x;
-    
-    // for (const player of instruments) {
-    //  player.scale.set(pixelscale);
-    // }
+    right.width = app.screen.width;
+    right.height = app.screen.height;
+    center.width = app.screen.width;
+    center.height = app.screen.height;
+    left.width = app.screen.width;
+    left.height = app.screen.height;
 
-    
+   
     audioStatusText.x = app.screen.width / 2;
     audioStatusText.y = app.screen.height - 32;
 
