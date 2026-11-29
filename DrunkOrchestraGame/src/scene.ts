@@ -124,7 +124,7 @@ function createOrchestraUI(app: Application): OrchestraUI {
   // Gesture legend
   const legendStyle = new TextStyle({
     fontFamily: '"Geist Pixel", monospace',
-    fontSize: 28,
+    fontSize: 24,
     fill: 0xaaaaaa,
     stroke: { color: 0x000000, width: 2 },
     align: "right",
@@ -528,7 +528,7 @@ export function createScene(app: Application): Container {
 
   const issueBadgeStyle = new TextStyle({
     fontFamily: '"Geist Pixel", monospace',
-    fontSize: 14,
+    fontSize: 20,
     fontWeight: "bold",
     fill: 0xfbbf24,
     stroke: { color: 0x000000, width: 3 },
