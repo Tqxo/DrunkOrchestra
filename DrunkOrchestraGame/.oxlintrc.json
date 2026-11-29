@@ -12,5 +12,5 @@
     "import/no-duplicates": "error",
     "typescript/consistent-type-imports": "error"
   },
-  "ignorePatterns": ["dist"]
+  "ignorePatterns": ["dist", "fcc-cli"]
 }

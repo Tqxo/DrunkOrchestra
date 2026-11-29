@@ -422,6 +422,11 @@ export class HandTracker {
     };
   }
 
+  // Thumb extension threshold - how much further the tip must be from the pip
+  // Positive value makes detection MORE lenient (easier to detect as extended)
+  // Negative value makes detection STRICTER
+  private static readonly THUMB_EXTENSION_THRESHOLD = 0.02; // ~2% of image width
+
   /**
    * Determine if each finger is extended
    * Uses raw MediaPipe coordinates (not mirrored)
@@ -441,9 +446,13 @@ export class HandTracker {
 
       if (i === 0) { // Thumb
         // In RAW camera coordinates:
-        // Right hand (user's left): thumb extended = tip.x > pip.x
-        // Left hand (user's right): thumb extended = tip.x < pip.x
-        isExtended = isRightHand ? tip.x > pip.x : tip.x < pip.x;
+        // Right hand (user's left): thumb extended = tip.x > pip.x + threshold
+        // Left hand (user's right): thumb extended = tip.x < pip.x - threshold
+        // Adding threshold makes detection more lenient (reduces false negatives)
+        const threshold = HandTracker.THUMB_EXTENSION_THRESHOLD;
+        isExtended = isRightHand
+          ? tip.x > pip.x - threshold  // More lenient: tip can be slightly left of pip
+          : tip.x < pip.x + threshold; // More lenient: tip can be slightly right of pip
       } else {
         // Other fingers: extended = tip higher (smaller Y) than PIP
         isExtended = tip.y < pip.y;
