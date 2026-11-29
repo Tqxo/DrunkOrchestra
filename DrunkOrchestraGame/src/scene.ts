@@ -3,7 +3,14 @@ import { Container, Sprite, Assets, type Application, Text, TextStyle, Graphics,
 import gsap from "gsap";
 import * as Tone from "tone";
 import { RetentionMeter, DebugSliders, GameOverScreen } from "./retention.ts";
-import { OrchestraAudioEngine, type DriftParameter, type FixResult } from "./audioEngine.ts";
+import {
+  OrchestraAudioEngine,
+  SONGS,
+  type DriftParameter,
+  type FixResult,
+  type SongInfo,
+} from "./audioEngine.ts";
+import { PauseOverlay, SongMenu } from "./overlays.ts";
 
 const GESTURE_TO_PARAM: Record<string, DriftParameter> = {
   palm: "pitch",
@@ -226,10 +233,14 @@ export function createScene(app: Application): Container {
 
   scene.addChild(retentionMeter);
 
-  // Audio engine for Choral Fantasy (5 sections = Brass, Strings, Woodwinds, Piano, Percussion)
+  // Audio engine (5 sections = Brass, Strings, Woodwinds, Piano, Percussion).
+  // The song itself is chosen on the start menu; see onSongSelected below.
   const audioEngine = new OrchestraAudioEngine();
   let audioStarted = false;
   let audioDisposed = false;
+  let currentSong: SongInfo | null = null;
+  let inMenu = true; // song-selection screen is up
+  let paused = false; // Esc pause is active
 
   // Audio status bar at bottom center
   const audioStatusStyle = new TextStyle({
@@ -241,7 +252,7 @@ export function createScene(app: Application): Container {
     align: "center",
   });
   const audioStatusText = new Text({
-    text: "Loading Choral Fantasy...",
+    text: "Choose a song to begin",
     style: audioStatusStyle,
   });
   audioStatusText.anchor.set(0.5);
@@ -253,19 +264,26 @@ export function createScene(app: Application): Container {
   scene.addChild(audioStatusText);
 
   const updateAudioStatus = () => {
-    if (!audioEngine.isLoaded()) {
-      audioStatusText.text = "Loading Choral Fantasy...";
+    const title = currentSong?.title;
+    if (!title) {
+      audioStatusText.text = "Choose a song to begin";
+    } else if (!audioEngine.isLoaded()) {
+      audioStatusText.text = `Loading ${title}...`;
+    } else if (paused) {
+      audioStatusText.text = `❚❚ ${title} paused (press any key to resume)`;
     } else if (audioEngine.isPlaying()) {
-      audioStatusText.text = "♪ Playing: Choral Fantasy (click to pause)";
+      audioStatusText.text = `♪ Playing: ${title} (click or Esc to pause)`;
+    } else if (retentionMeter.isGameOver()) {
+      audioStatusText.text = `■ ${title} — the show's over`;
     } else if (audioStarted) {
-      audioStatusText.text = "❚❚ Choral Fantasy paused (click to resume)";
+      audioStatusText.text = `■ ${title} finished (click to replay)`;
     } else {
-      audioStatusText.text = "♪ Choral Fantasy ready — click anywhere to start";
+      audioStatusText.text = `♪ ${title} ready — click anywhere to start`;
     }
   };
 
   const tryStartAudio = async () => {
-    if (audioDisposed || retentionMeter.isGameOver()) return;
+    if (audioDisposed || inMenu || paused || retentionMeter.isGameOver()) return;
     if (!audioEngine.isLoaded()) return;
     try {
       await audioEngine.start(false);
@@ -278,6 +296,7 @@ export function createScene(app: Application): Container {
   };
 
   const onFirstGesture = () => {
+    if (inMenu || paused) return;
     if (!audioEngine.isPlaying() && !audioStarted) {
       void tryStartAudio();
     }
@@ -290,26 +309,11 @@ export function createScene(app: Application): Container {
     e.stopPropagation();
     if (!audioEngine.isLoaded()) return;
     if (audioEngine.isPlaying()) {
-      audioEngine.stop();
-      updateAudioStatus();
+      pauseGame();
     } else {
       void tryStartAudio();
     }
   });
-
-  void audioEngine
-    .load()
-    .then(() => {
-      if (audioDisposed) return;
-      updateAudioStatus();
-      if (Tone.getContext().state === "running") {
-        void tryStartAudio();
-      }
-    })
-    .catch((err) => {
-      console.error("Failed to load Choral Fantasy:", err);
-      audioStatusText.text = "Failed to load Choral Fantasy audio";
-    });
 
   // Create 5 orchestra section groups of bunnies arranged in a stage arc
   const BUNNY_BASE_SCALE = 1.35;
@@ -388,7 +392,8 @@ export function createScene(app: Application): Container {
       });
 
       bunny.on("pointerdown", () => {
-        if (retentionMeter.isGameOver()) return;
+        if (retentionMeter.isGameOver() || inMenu || paused) return;
+        if (!audioEngine.hasSection(i)) return; // this song has no part for this section
         orchestraUI.updateSection(i + 1);
         bounceGroup(i, 1.28, 150);
         retentionMeter.setValue(retentionMeter.getValue() + 8);
@@ -572,7 +577,7 @@ export function createScene(app: Application): Container {
   };
 
   const tryFixActiveSection = () => {
-    if (retentionMeter.isGameOver()) return;
+    if (retentionMeter.isGameOver() || inMenu || paused) return;
     const param = GESTURE_TO_PARAM[currentGesture];
     if (!param) return;
 
@@ -645,7 +650,7 @@ export function createScene(app: Application): Container {
 
   // Keyboard shortcuts for section (1-5) and gesture (P=pitch, T=tempo, V=volume)
   const onKeyDown = (e: KeyboardEvent) => {
-    if (retentionMeter.isGameOver()) return;
+    if (retentionMeter.isGameOver() || inMenu || paused) return;
     if (e.key >= "1" && e.key <= "5") {
       orchestraUI.updateSection(Number(e.key));
     } else if (e.key === "p" || e.key === "P") {
@@ -661,7 +666,7 @@ export function createScene(app: Application): Container {
   // Per-frame animation for drunk bunnies and retention drain/recovery
   let wobbleTime = 0;
   const onTick = (ticker: Ticker) => {
-    if (retentionMeter.isGameOver()) return;
+    if (retentionMeter.isGameOver() || paused) return;
     const dt = ticker.deltaTime / 60;
     wobbleTime += dt;
 
@@ -747,7 +752,7 @@ export function createScene(app: Application): Container {
     debugSliders.setSliderValue("drainRate", 8);
     debugSliders.setSliderValue("fillRate", 20);
 
-    // Restart Choral Fantasy
+    // Restart the current song
     void tryStartAudio();
   };
 
@@ -765,6 +770,96 @@ export function createScene(app: Application): Container {
       bunny.cursor = "default";
     });
   });
+
+  // --- Song selection ---------------------------------------------------------
+  // The menu sits on top of the stage until a song is picked.
+  const songMenu = new SongMenu(app.screen.width, app.screen.height, SONGS, (song) =>
+    onSongSelected(song)
+  );
+  scene.addChild(songMenu);
+
+  // Songs without a part for a section (e.g. no piano) leave that section's bunnies idle.
+  const applyAvailableSections = () => {
+    for (let i = 0; i < SECTION_INSTRUMENTS.length; i++) {
+      const present = audioEngine.hasSection(i);
+      bunnyGroups[i].forEach(({ sprite }) => {
+        sprite.alpha = present ? 1 : 0.3;
+      });
+      sectionLabels[i].text = present
+        ? SECTION_INSTRUMENTS[i].name
+        : `${SECTION_INSTRUMENTS[i].name} (sits out)`;
+    }
+  };
+
+  const onSongSelected = (song: SongInfo) => {
+    if (!inMenu) return;
+    inMenu = false;
+    currentSong = song;
+    songMenu.hide();
+
+    // Unlock audio now, inside the click / key press that picked the song.
+    void Tone.start().catch((err) => console.warn("Could not unlock audio yet:", err));
+
+    updateAudioStatus();
+    audioEngine
+      .load(song.id)
+      .then(() => {
+        if (audioDisposed) return;
+        applyAvailableSections();
+        updateAudioStatus();
+        if (Tone.getContext().state === "running") {
+          void tryStartAudio();
+        }
+      })
+      .catch((err) => {
+        console.error(`Failed to load ${song.title}:`, err);
+        audioStatusText.text = `Failed to load ${song.title} audio`;
+      });
+  };
+
+  // --- Pause ------------------------------------------------------------------
+  // Esc pauses; any key (or a click) resumes. Pausing suspends the audio clock, so
+  // the music holds mid-note and carries on from the same spot.
+  const pauseOverlay = new PauseOverlay(app.screen.width, app.screen.height, () => resumeGame());
+  scene.addChild(pauseOverlay);
+
+  function pauseGame(): void {
+    if (paused || inMenu || !audioStarted || retentionMeter.isGameOver()) return;
+    paused = true;
+    retentionMeter.setPaused(true);
+    gsap.globalTimeline.pause(); // speech bubbles
+    audioEngine.pause().catch((err) => console.warn("Could not pause audio:", err));
+    scene.addChild(pauseOverlay); // bring to front
+    pauseOverlay.show();
+    updateAudioStatus();
+  }
+
+  function resumeGame(): void {
+    if (!paused) return;
+    paused = false;
+    retentionMeter.setPaused(false);
+    gsap.globalTimeline.resume();
+    audioEngine.resume().catch((err) => console.warn("Could not resume audio:", err));
+    pauseOverlay.hide();
+    updateAudioStatus();
+  }
+
+  // Capture phase so that, while paused, the key that resumes is swallowed instead of
+  // also triggering a section / gesture shortcut. (No preventDefault: browser
+  // shortcuts like F5 or Ctrl+R keep working.)
+  const onPauseKey = (e: KeyboardEvent) => {
+    if (inMenu) return;
+    if (paused) {
+      e.stopImmediatePropagation();
+      // A held-down Esc auto-repeats; don't let that instantly un-pause.
+      if (!e.repeat) resumeGame();
+    } else if (e.key === "Escape" && !e.repeat) {
+      pauseGame();
+    }
+  };
+  window.addEventListener("keydown", onPauseKey, true);
+
+  updateAudioStatus();
 
   // Handle resize
   const resize = () => {
@@ -784,6 +879,9 @@ export function createScene(app: Application): Container {
     // Reposition debug sliders
     debugSliders.position.set(40, (app.screen.height - 250) / 2);
 
+    songMenu.resize(app.screen.width, app.screen.height);
+    pauseOverlay.resize(app.screen.width, app.screen.height);
+
     // Recreate game over screen for new dimensions
     gameOverScreen.destroy();
     gameOverScreen = new GameOverScreen(app.screen.width, app.screen.height, resetGame);
@@ -799,6 +897,8 @@ export function createScene(app: Application): Container {
     window.removeEventListener("pointerdown", onFirstGesture);
     window.removeEventListener("keydown", onFirstGesture);
     window.removeEventListener("keydown", onKeyDown);
+    window.removeEventListener("keydown", onPauseKey, true);
+    if (paused) gsap.globalTimeline.resume();
     fixedTimers.forEach((t) => {
       if (t) clearTimeout(t);
     });
@@ -807,6 +907,8 @@ export function createScene(app: Application): Container {
     retentionMeter.destroy();
     debugSliders.destroy();
     gameOverScreen.destroy();
+    songMenu.destroy();
+    pauseOverlay.destroy({ children: true });
     Container.prototype.destroy.call(scene);
   };
 

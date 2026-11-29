@@ -27,6 +27,7 @@ export class RetentionMeter extends Container {
   private _fillRate: number;
   private _targetValue: number;
   private _gameOver: boolean = false;
+  private _paused: boolean = false;
   private _gameOverCallback?: () => void;
 
   // Visual effects
@@ -112,8 +113,13 @@ export class RetentionMeter extends Container {
     Ticker.shared.add(this._update, this);
   }
 
+  /** While paused the meter freezes, so it can't drain to game over behind the pause screen. */
+  public setPaused(paused: boolean): void {
+    this._paused = paused;
+  }
+
   private _update(ticker: Ticker): void {
-    if (this._gameOver) return;
+    if (this._gameOver || this._paused) return;
 
     const dt = ticker.deltaTime / 60; // Convert to seconds at 60fps
 
