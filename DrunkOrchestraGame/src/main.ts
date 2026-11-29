@@ -218,8 +218,8 @@ loadingScreen.hide();
 const orchestraUI = (scene as any).orchestraUI;
 
 // Create generalized hand cursors for both hands (landmark 9 = middle finger MCP)
-const rightCursor = createRightHandCursor({ radius: 30, zIndex: 1000, landmarkIndex: 9, smoothing: 0.3 });
-const leftCursor = createLeftHandCursor({ radius: 30, zIndex: 1000, landmarkIndex: 9, smoothing: 0.3 });
+const rightCursor = createRightHandCursor({ scale: 2, zIndex: 1000, landmarkIndex: 9, smoothing: 0.3 });
+const leftCursor = createLeftHandCursor({ scale: 2, zIndex: 1000, landmarkIndex: 9, smoothing: 0.3 });
 
 app.stage.addChild(rightCursor, leftCursor);
 
