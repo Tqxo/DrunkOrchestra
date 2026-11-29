@@ -698,6 +698,7 @@ export function createScene(app: Application): Container {
     "*CLAP CLAP CLAP*",
     "SUBLIME!",
     "I'M IN TEARS!",
+    "THIS IS MY TEMPO!"
   ];
   const BOO_PHRASES = [
     "BOOOO!",
@@ -708,6 +709,7 @@ export function createScene(app: Application): Container {
     "BOO! HISS!",
     "MY CAT PLAYS BETTER!",
     "IS THIS JAZZ?",
+    "THIS IS *NOT* MY TEMPO!"
   ];
 
   const AUDIENCE_STYLE = {
