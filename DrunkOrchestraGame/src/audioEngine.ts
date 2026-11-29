@@ -469,6 +469,13 @@ export class OrchestraAudioEngine {
   private humanize = true;
   private driftStrength = { ...DRIFT_STRENGTH };
   public onIssueChange?: (sectionIndex: number, issues: DriftParameter[]) => void;
+  /** Called once when the song plays through to the end on its own (not on stop()). */
+  public onSongEnd?: () => void;
+  /** Audio-clock time the current run started. The clock freezes while paused. */
+  private startedAt = 0;
+  /** Elapsed time / progress frozen at the moment playback last stopped. */
+  private elapsedAtStop = 0;
+  private progressAtStop = 0;
 
   public async load(songId: string): Promise<void> {
     if (this.loading) return;
@@ -608,6 +615,37 @@ export class OrchestraAudioEngine {
     return this.paused;
   }
 
+  /**
+   * Seconds the current run has been playing. Uses the audio clock, so time spent
+   * paused (the audio context is suspended) is not counted. After the song stops this
+   * keeps returning the time it stopped at, until the next start().
+   */
+  public getElapsedSeconds(): number {
+    if (!this.playing) return this.elapsedAtStop;
+    return Math.max(0, Tone.now() - this.startedAt);
+  }
+
+  /**
+   * How far through the song playback is, 0..1. Parts drift in tempo independently, and
+   * the song ends when the last part finishes, so this follows the part that is furthest
+   * behind (relative to its own length). After the song stops it keeps returning the
+   * value it stopped at, until the next start().
+   */
+  public getProgress(): number {
+    if (!this.playing) return this.progressAtStop;
+    return this.currentProgress();
+  }
+
+  private currentProgress(): number {
+    if (this.tracks.length === 0) return 0;
+    let progress = 1;
+    for (const t of this.tracks) {
+      const part = t.done || t.lastEnd <= 0 ? 1 : Math.min(1, Math.max(0, t.origPos / t.lastEnd));
+      progress = Math.min(progress, part);
+    }
+    return progress;
+  }
+
   public getSongId(): string | null {
     return this.songId;
   }
@@ -687,6 +725,9 @@ export class OrchestraAudioEngine {
     const now = Tone.now();
     this.simulating = simulate;
     this.playing = true;
+    this.startedAt = now;
+    this.elapsedAtStop = 0;
+    this.progressAtStop = 0;
     this.nextDriftAt = now + INITIAL_DRIFT_DELAY;
 
     const sharedPhase = rand(0, 2 * Math.PI);
@@ -728,6 +769,11 @@ export class OrchestraAudioEngine {
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = null;
+    }
+    // Freeze the run's time and progress before the tracks are reset below.
+    if (this.playing) {
+      this.elapsedAtStop = Math.max(0, Tone.now() - this.startedAt);
+      this.progressAtStop = this.currentProgress();
     }
     this.playing = false;
     this.simulating = false;
@@ -1065,6 +1111,7 @@ export class OrchestraAudioEngine {
 
     if (!anyPlaying) {
       this.stop();
+      this.onSongEnd?.();
     }
   }
 
