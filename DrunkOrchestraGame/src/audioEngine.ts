@@ -2,7 +2,8 @@ import * as Tone from "tone";
 import { Midi, type MidiJSON } from "@tonejs/midi";
 
 // --- Song & Part Configuration --------------------------------------------------
-const midiUrls = import.meta.glob("./tracks/choral_fantasy/*.mid", {
+// Every MIDI file at tracks/<song_folder>/<part>.mid is one part of that song.
+const midiUrls = import.meta.glob("./tracks/*/*.mid", {
   eager: true,
   query: "?url",
   import: "default",
@@ -10,6 +11,54 @@ const midiUrls = import.meta.glob("./tracks/choral_fantasy/*.mid", {
 
 export const PART_ORDER = ["brass", "strings", "woodwinds", "piano", "percussion"] as const;
 export type PartId = (typeof PART_ORDER)[number];
+
+export interface SongInfo {
+  id: string;
+  title: string;
+  /** Parts this song has MIDI for. Some songs have no piano, for example. */
+  parts: PartId[];
+}
+
+// Display names for the song folders. Anything not listed falls back to a
+// title-cased version of the folder name.
+const SONG_TITLES: Record<string, string> = {
+  choral_fantasy: "Choral Fantasy",
+  howls_moving_castle: "Howl's Moving Castle",
+  in_the_hall_of_the_mountain_king: "In the Hall of the Mountain King",
+  swan_lake: "Swan Lake",
+  symphony_no_5: "Symphony No. 5",
+};
+
+function titleFromId(id: string): string {
+  return (
+    SONG_TITLES[id] ??
+    id
+      .split(/[_\s-]+/)
+      .filter(Boolean)
+      .map((w) => w[0].toUpperCase() + w.slice(1))
+      .join(" ")
+  );
+}
+
+/** songId -> (partId -> MIDI url) */
+const songUrls = new Map<string, Map<string, string>>();
+for (const [path, url] of Object.entries(midiUrls)) {
+  const match = path.match(/^\.\/tracks\/([^/]+)\/([^/]+)\.mid$/);
+  if (!match) continue;
+  const [, songId, partId] = match;
+  if (!songUrls.has(songId)) songUrls.set(songId, new Map());
+  songUrls.get(songId)!.set(partId, url);
+}
+
+/** Every playable song, sorted by title. */
+export const SONGS: SongInfo[] = [...songUrls.entries()]
+  .map(([id, parts]) => ({
+    id,
+    title: titleFromId(id),
+    parts: PART_ORDER.filter((p) => parts.has(p)),
+  }))
+  .filter((song) => song.parts.length > 0)
+  .sort((a, b) => a.title.localeCompare(b.title));
 
 // --- Scheduler ------------------------------------------------------------------
 const LOOKAHEAD = 0.12;
@@ -210,6 +259,8 @@ interface PreparedNoteEvent {
 
 interface OrchestraTrack {
   partId: string;
+  /** Index into PART_ORDER, i.e. which of the 5 on-screen sections this is. */
+  sectionIndex: number;
   label: string;
   instrument: string;
   sampler: Tone.Sampler;
@@ -345,6 +396,8 @@ export class OrchestraAudioEngine {
   private loaded = false;
   private loading = false;
   private playing = false;
+  private paused = false;
+  private songId: string | null = null;
   private simulating = false;
   private autoRandomize = true;
   private nextDriftAt = 0;
@@ -352,33 +405,35 @@ export class OrchestraAudioEngine {
   private driftStrength = { ...DRIFT_STRENGTH };
   public onIssueChange?: (sectionIndex: number, issues: DriftParameter[]) => void;
 
-  public async load(): Promise<void> {
-    if (this.loaded || this.loading) return;
+  public async load(songId: string): Promise<void> {
+    if (this.loading) return;
+    if (this.loaded && this.songId === songId) return;
+
+    const partUrls = songUrls.get(songId);
+    if (!partUrls) throw new Error(`Unknown song: ${songId}`);
+
     this.loading = true;
 
     try {
-      this.reverb = new Tone.Reverb({ decay: 1.6, preDelay: 0.02, wet: 0.1 });
-      this.master = new Tone.Compressor({
-        threshold: -14,
-        ratio: 2.5,
-        attack: 0.03,
-        release: 0.25,
-      }).toDestination();
-      this.reverb.connect(this.master);
+      this.unloadSong();
+      this.songId = songId;
 
-      const partsById = new Map<string, string>();
-      for (const [path, url] of Object.entries(midiUrls)) {
-        const match = path.match(/\/([^/]+)\.mid$/);
-        if (match) {
-          partsById.set(match[1], url);
-        }
+      if (!this.reverb || !this.master) {
+        this.reverb = new Tone.Reverb({ decay: 1.6, preDelay: 0.02, wet: 0.1 });
+        this.master = new Tone.Compressor({
+          threshold: -14,
+          ratio: 2.5,
+          attack: 0.03,
+          release: 0.25,
+        }).toDestination();
+        this.reverb.connect(this.master);
       }
 
-      const orderedParts = PART_ORDER.filter((id) => partsById.has(id));
+      const orderedParts = PART_ORDER.filter((id) => partUrls.has(id));
       const loadedMidis = await Promise.all(
         orderedParts.map(async (partId) => ({
           partId,
-          data: await readMidi(partsById.get(partId)!),
+          data: await readMidi(partUrls.get(partId)!),
         }))
       );
 
@@ -393,9 +448,26 @@ export class OrchestraAudioEngine {
     }
   }
 
+  /** Stops playback and frees the current song's samplers (the reverb and master bus are kept). */
+  private unloadSong(): void {
+    this.stop();
+    for (const t of this.tracks) {
+      t.sampler.dispose();
+      t.dyn.dispose();
+      t.trim.dispose();
+      t.gate.dispose();
+    }
+    this.tracks.length = 0;
+    this.loaded = false;
+    this.songId = null;
+  }
+
   private createTrack(partId: string, data: MidiJSON): OrchestraTrack {
     const cfg = PART_SAMPLER_CONFIGS[partId] ?? DEFAULT_SAMPLER_CONFIG;
-    const baseUrl = `./samples/${cfg.instrument}/`;
+    // Anchor to Vite's base path. A page-relative "./samples/" breaks when the page is
+    // opened as /DrunkOrchestra (no trailing slash), because it resolves to /samples/.
+    const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
+    const baseUrl = `${base}samples/${cfg.instrument}/`;
     const sampler = new Tone.Sampler({ urls: cfg.urls, baseUrl });
 
     const dyn = new Tone.Gain(1);
@@ -418,6 +490,7 @@ export class OrchestraAudioEngine {
 
     return {
       partId,
+      sectionIndex: PART_ORDER.indexOf(partId as PartId),
       label: cfg.label,
       instrument: cfg.instrument,
       sampler,
@@ -464,6 +537,44 @@ export class OrchestraAudioEngine {
     return this.playing;
   }
 
+  public isPaused(): boolean {
+    return this.paused;
+  }
+
+  public getSongId(): string | null {
+    return this.songId;
+  }
+
+  /** Whether the loaded song has a part for this on-screen section (0-4). */
+  public hasSection(sectionIndex: number): boolean {
+    return this.tracks.some((t) => t.sectionIndex === sectionIndex);
+  }
+
+  private trackFor(sectionIndex: number): OrchestraTrack | undefined {
+    return this.tracks.find((t) => t.sectionIndex === sectionIndex);
+  }
+
+  private audioContext(): AudioContext {
+    return Tone.getContext().rawContext as unknown as AudioContext;
+  }
+
+  /**
+   * Freezes everything audible. Suspending the audio context stops its clock,
+   * so held notes, reverb tails and the scheduler's timeline (which is all
+   * derived from Tone.now()) stand still and carry on exactly where they were.
+   */
+  public async pause(): Promise<void> {
+    if (this.paused) return;
+    this.paused = true;
+    await this.audioContext().suspend();
+  }
+
+  public async resume(): Promise<void> {
+    if (!this.paused) return;
+    await this.audioContext().resume();
+    this.paused = false;
+  }
+
   public isSimulating(): boolean {
     return this.simulating;
   }
@@ -494,8 +605,8 @@ export class OrchestraAudioEngine {
   }
 
   public async start(simulate = false): Promise<void> {
-    if (!this.loaded) {
-      await this.load();
+    if (!this.loaded && this.songId) {
+      await this.load(this.songId);
     }
     if (this.tracks.length === 0) return;
 
@@ -527,7 +638,7 @@ export class OrchestraAudioEngine {
       t.volumeDriftDb = 0;
       t.targetVolumeDriftDb = 0;
       t.activeIssues.clear();
-      this.onIssueChange?.(i, []);
+      this.onIssueChange?.(t.sectionIndex, []);
       t.timeWander = 0;
       t.pitchWander = 0;
       t.phraseOffset = sharedPhase + rand(-0.35, 0.35);
@@ -555,7 +666,7 @@ export class OrchestraAudioEngine {
     this.simulating = false;
 
     const now = Tone.now();
-    this.tracks.forEach((t, i) => {
+    this.tracks.forEach((t) => {
       this.setGate(t, 0, now);
       t.sampler.releaseAll();
       t.idx = 0;
@@ -570,7 +681,7 @@ export class OrchestraAudioEngine {
       t.targetVolumeDriftDb = 0;
       if (t.activeIssues.size > 0) {
         t.activeIssues.clear();
-        this.onIssueChange?.(i, []);
+        this.onIssueChange?.(t.sectionIndex, []);
       }
       t.trim.volume.value = t.volumeDb <= -40 ? -Infinity : t.volumeDb + t.trimDb;
       t.timeWander = 0;
@@ -581,7 +692,7 @@ export class OrchestraAudioEngine {
   }
 
   public setSectionVolume(sectionIndex: number, db: number): void {
-    const t = this.tracks[sectionIndex];
+    const t = this.trackFor(sectionIndex);
     if (!t) return;
     t.volumeDb = db;
     this.applyTrackVolume(t);
@@ -604,7 +715,7 @@ export class OrchestraAudioEngine {
   }
 
   public getSectionIssues(sectionIndex: number): DriftParameter[] {
-    const t = this.tracks[sectionIndex];
+    const t = this.trackFor(sectionIndex);
     return t ? [...t.activeIssues] : [];
   }
 
@@ -613,13 +724,13 @@ export class OrchestraAudioEngine {
   }
 
   public clearAllIssues(): void {
-    this.tracks.forEach((t, i) => {
+    this.tracks.forEach((t) => {
       t.targetFactor = 1;
       t.targetCents = 0;
       t.targetVolumeDriftDb = 0;
       if (t.activeIssues.size > 0) {
         t.activeIssues.clear();
-        this.onIssueChange?.(i, []);
+        this.onIssueChange?.(t.sectionIndex, []);
       }
     });
   }
@@ -631,19 +742,15 @@ export class OrchestraAudioEngine {
     const params: DriftParameter[] = ["pitch", "tempo", "volume"];
     const candidates: Array<{ sectionIndex: number; param: DriftParameter }> = [];
 
-    const indices =
-      sectionIndex !== undefined
-        ? this.tracks[sectionIndex] && !this.tracks[sectionIndex].done
-          ? [sectionIndex]
-          : []
-        : this.tracks.map((t, i) => ({ t, i })).filter(({ t }) => !t.done).map(({ i }) => i);
+    const eligible = this.tracks.filter(
+      (t) => !t.done && (sectionIndex === undefined || t.sectionIndex === sectionIndex)
+    );
 
-    for (const i of indices) {
-      const t = this.tracks[i];
+    for (const t of eligible) {
       const allowedParams = param ? [param] : params;
       for (const p of allowedParams) {
         if (!t.activeIssues.has(p)) {
-          candidates.push({ sectionIndex: i, param: p });
+          candidates.push({ sectionIndex: t.sectionIndex, param: p });
         }
       }
     }
@@ -651,7 +758,7 @@ export class OrchestraAudioEngine {
     if (candidates.length === 0) return null;
 
     const chosen = candidates[Math.floor(Math.random() * candidates.length)];
-    const t = this.tracks[chosen.sectionIndex];
+    const t = this.trackFor(chosen.sectionIndex)!;
     t.activeIssues.add(chosen.param);
 
     if (chosen.param === "pitch") {
@@ -675,7 +782,7 @@ export class OrchestraAudioEngine {
   }
 
   public fixSectionIssue(sectionIndex: number, param: DriftParameter): FixResult | null {
-    const t = this.tracks[sectionIndex];
+    const t = this.trackFor(sectionIndex);
     if (!t || !t.activeIssues.has(param)) return null;
 
     let direction: "high" | "low" = "high";
@@ -706,14 +813,14 @@ export class OrchestraAudioEngine {
   }
 
   public setSectionTempo(sectionIndex: number, pct: number): void {
-    const t = this.tracks[sectionIndex];
+    const t = this.trackFor(sectionIndex);
     if (!t) return;
     t.tempoPct = pct;
     t.editRatio = Math.max(pct, MIN_PERCENT) / 100;
   }
 
   public setSectionPitch(sectionIndex: number, pct: number): void {
-    const t = this.tracks[sectionIndex];
+    const t = this.trackFor(sectionIndex);
     if (!t) return;
     t.pitchPct = pct;
     t.editCents = centsFromPercent(pct);
@@ -721,15 +828,15 @@ export class OrchestraAudioEngine {
   }
 
   public setSectionMuted(sectionIndex: number, muted: boolean): void {
-    const t = this.tracks[sectionIndex];
+    const t = this.trackFor(sectionIndex);
     if (!t) return;
     t.muted = muted;
     t.gate.gain.value = muted ? 0 : 1;
   }
 
   public getSections(): SectionAudioInfo[] {
-    return this.tracks.map((t, sectionIndex) => ({
-      sectionIndex,
+    return this.tracks.map((t) => ({
+      sectionIndex: t.sectionIndex,
       partId: t.partId,
       label: t.label,
       instrument: t.instrument,
@@ -895,18 +1002,11 @@ export class OrchestraAudioEngine {
   }
 
   public dispose(): void {
-    this.stop();
-    for (const t of this.tracks) {
-      t.sampler.dispose();
-      t.dyn.dispose();
-      t.trim.dispose();
-      t.gate.dispose();
-    }
-    this.tracks.length = 0;
+    if (this.paused) void this.resume();
+    this.unloadSong();
     this.reverb?.dispose();
     this.master?.dispose();
     this.reverb = null;
     this.master = null;
-    this.loaded = false;
   }
 }
