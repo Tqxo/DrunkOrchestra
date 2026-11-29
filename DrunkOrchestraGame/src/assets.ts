@@ -22,4 +22,9 @@ export const assets = [
   { alias: "drum", src: "assets/art/drum.json" },
   { alias: "piano", src: "assets/art/piano.json" },
   { alias: "trumpet", src: "assets/art/trumpet.json" },
+  // Audience reaction items
+  { alias: "flowers", src: "assets/art/flowers.png" },
+  { alias: "money", src: "assets/art/money.png" },
+  { alias: "tomato", src: "assets/art/tomato.png" },
+  { alias: "chair", src: "assets/art/chair.png" },
 ].map((asset) => ({ ...asset, src: BASE + asset.src }));
