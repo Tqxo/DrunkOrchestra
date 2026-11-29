@@ -122,7 +122,7 @@
  },
  "animations": {
    "idle": ["drumkit0"],
-   "symbol": ["drumkit1", "drumkit2", "drumkit3", "drumkit4", "drumkit5", "drumkit0"],
+   "cymbal": ["drumkit1", "drumkit2", "drumkit3", "drumkit4", "drumkit5", "drumkit0"],
    "hand": ["drumkit6", "drumkit7", "drumkit8", "drumkit9", "drumkit10", "drumkit0"],
    "foot": ["drumkit11", "drumkit12", "drumkit13", "drumkit14", "drumkit0"]
  },

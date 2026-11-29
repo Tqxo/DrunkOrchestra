@@ -1,5 +1,5 @@
 import { GlowFilter } from "pixi-filters";
-import { Container, Sprite, AnimatedSprite, Assets, type Application, Text, TextStyle, Graphics, type Ticker } from "pixi.js";
+import { Container, Sprite, AnimatedSprite, Assets, type Application, Text, TextStyle, Graphics, type Ticker, type Texture } from "pixi.js";
 import gsap from "gsap";
 import * as Tone from "tone";
 import { RetentionMeter, DebugSliders, GameOverScreen, DEFAULT_DRAIN_RATE, DEFAULT_FILL_RATE } from "./retention.ts";
@@ -317,15 +317,79 @@ export function createScene(app: Application): Container {
     }
   });
 
-  // Create 5 orchestra section groups of bunnies arranged in a stage arc
-  const BUNNY_BASE_SCALE = 1.35;
-  const BUNNY_CLUSTER_OFFSETS = [
-    { dx: -26, dy: -16, instrument: "oboe" },
-    { dx: 0, dy: -20 , instrument: "piano"},
-    { dx: 26, dy: -16 , instrument: "drum"},
-    { dx: -15, dy: 12 , instrument: "trumpet"},
-    { dx: 15, dy: 12 , instrument: "viola"},
-  ] as const;
+  // Create 5 orchestra section groups of musicians arranged in a stage arc
+  // Piano: 1 solo pianist | Percussion: 1 solo drummer | Woodwinds: 5 flautists | Strings: 5 violists | Brass: 5 trumpeters
+  const BUNNY_BASE_SCALE = 3;
+
+  // Per-section musician configuration
+  interface SectionConfig {
+    instrument: string;      // asset key (e.g., "piano", "oboe", "trumpet", "viola", "drum")
+    count: number;           // number of musicians in this section
+    offsets: { dx: number; dy: number }[];  // positions relative to group center
+    // Animation behavior
+    loopAnim?: string;       // animation to loop continuously (e.g., "play")
+    cycleAnims?: string[];   // animations to cycle through (e.g., ["cymbal", "hand", "foot"])
+  }
+
+  const SECTION_CONFIGS: SectionConfig[] = [
+    // Brass (index 0) - 5 trumpeters: loop "play"
+    {
+      instrument: "trumpet",
+      count: 5,
+      loopAnim: "play",
+      offsets: [
+        { dx: -52, dy: -20 },
+        { dx: -26, dy: -20 },
+        { dx: 0, dy: -20 },
+        { dx: 26, dy: -20 },
+        { dx: 52, dy: -20 },
+      ],
+    },
+    // Strings (index 1) - 5 violists: cycle "upstroke" <-> "downstroke"
+    {
+      instrument: "viola",
+      count: 5,
+      cycleAnims: ["upstroke", "downstroke"],
+      offsets: [
+        { dx: -52, dy: -10 },
+        { dx: -26, dy: -10 },
+        { dx: 0, dy: -10 },
+        { dx: 26, dy: -10 },
+        { dx: 52, dy: -10 },
+      ],
+    },
+    // Woodwinds (index 2) - 5 oboists: loop "play"
+    {
+      instrument: "oboe",
+      count: 5,
+      loopAnim: "play",
+      offsets: [
+        { dx: -52, dy: 0 },
+        { dx: -26, dy: 0 },
+        { dx: 0, dy: 0 },
+        { dx: 26, dy: 0 },
+        { dx: 52, dy: 0 },
+      ],
+    },
+    // Piano (index 3) - 1 solo pianist: loop "play"
+    {
+      instrument: "piano",
+      count: 1,
+      loopAnim: "play",
+      offsets: [
+        { dx: 0, dy: 0 },
+      ],
+    },
+    // Percussion (index 4) - 1 solo drummer: cycle "cymbal" -> "hand" -> "foot"
+    {
+      instrument: "drum",
+      count: 1,
+      cycleAnims: ["cymbal", "hand", "foot"],
+      offsets: [
+        { dx: 0, dy: 0 },
+      ],
+    },
+  ];
 
   const getGroupCenter = (index: number, width: number, height: number) => {
     const stageHalfWidth = Math.min(340, Math.max(190, (width - 480) / 2));
@@ -339,16 +403,17 @@ export function createScene(app: Application): Container {
   };
 
   interface BunnyMember {
-    sprite: Sprite;
+    sprite: AnimatedSprite;
     glow: GlowFilter;
     dx: number;
     dy: number;
+    // Animation cycling state
+    cycleIndex?: number;
+    cycleAnims?: string[];
   }
 
   const bunnyGroups: BunnyMember[][] = [];
-  const allBunnies: Sprite[] = [];
-  const bunnyTexture = Assets.get("bunny");
-  bunnyTexture.scaleMode = "nearest";
+  const allBunnies: AnimatedSprite[] = [];
 
   const bounceGroup = (groupIndex: number, scaleMult = 1.28, durationMs = 150) => {
     const group = bunnyGroups[groupIndex];
@@ -360,14 +425,37 @@ export function createScene(app: Application): Container {
     }, durationMs);
   };
 
+  // Build groups with per-section musician counts and instruments
   for (let i = 0; i < 5; i++) {
     const groupCenter = getGroupCenter(i, app.screen.width, app.screen.height);
     const group: BunnyMember[] = [];
+    const config = SECTION_CONFIGS[i];
 
-    for (const offset of BUNNY_CLUSTER_OFFSETS) {
-      console.log(offset.sprite);
-      console.log(offset);
-      const bunny = new AnimatedSprite(Assets.get(offset.instrument).animations["idle"]);; //123456789
+    for (let j = 0; j < config.count; j++) {
+      const offset = config.offsets[j] ?? { dx: 0, dy: 0 };
+
+      // Determine which animation to start with
+      let initialAnimFrames: Texture[];
+      let initialLoop = false;
+      let cycleAnims: string[] | undefined;
+
+      if (config.loopAnim) {
+        // Loop a specific animation (trumpet, oboe, piano)
+        initialAnimFrames = Assets.get(config.instrument).animations[config.loopAnim];
+        initialLoop = true;
+      } else if (config.cycleAnims && config.cycleAnims.length > 0) {
+        // Start with first animation in cycle (viola, drum)
+        initialAnimFrames = Assets.get(config.instrument).animations[config.cycleAnims[0]];
+        initialLoop = false;
+        cycleAnims = config.cycleAnims;
+      } else {
+        // Fallback to idle
+        initialAnimFrames = Assets.get(config.instrument).animations["idle"];
+        initialLoop = true;
+      }
+
+      // Create animated sprite with nearest-neighbor
+      const bunny = new AnimatedSprite(initialAnimFrames);
       bunny.anchor.set(0.5);
       bunny.texture.source.scaleMode = "nearest";
       bunny.x = groupCenter.x + offset.dx;
@@ -376,23 +464,16 @@ export function createScene(app: Application): Container {
       bunny.eventMode = "static";
       bunny.cursor = "pointer";
 
-      bunny.animationSpeed = 0.2;
-      bunny.loop = false;
+      // Configure animation
+      bunny.animationSpeed = 0.15;
+      bunny.loop = initialLoop;
+      bunny.play();
 
-      bunny.currentAnim = 0;
-
-      bunny.playInstrument = function() {
-       console.log(this);
-       this.textures = Assets.get(sprite).animations[anims[this.currentAnim]];
-       this.play();
-       this.currentAnim = (this.currentAnim + 1) % anims.length;
-       console.log(this.currentAnim);
+      // Store cycle info for cycling animations
+      if (cycleAnims) {
+        (bunny as any)._cycleAnims = cycleAnims;
+        (bunny as any)._cycleIndex = 0;
       }
-
-       // setInterval(() => {
-       //   player.playInstrument();
-       // }, 1000);
-
 
       const glowFilter = new GlowFilter();
       glowFilter.outerStrength = 0;
@@ -691,6 +772,29 @@ export function createScene(app: Application): Container {
     if (retentionMeter.isGameOver() || paused) return;
     const dt = ticker.deltaTime / 60;
     wobbleTime += dt;
+
+    // Handle animation cycling for instruments that cycle
+    for (const group of bunnyGroups) {
+      for (const member of group) {
+        const sprite = member.sprite;
+        const cycleAnims = (sprite as any)._cycleAnims as string[] | undefined;
+        const cycleIndex = (sprite as any)._cycleIndex as number | undefined;
+
+        if (cycleAnims && cycleIndex !== undefined && !sprite.loop) {
+          // Check if animation has finished (currentFrame is at the last frame)
+          if (sprite.currentFrame >= sprite.totalFrames - 1) {
+            // Move to next animation in cycle
+            const nextIndex = (cycleIndex + 1) % cycleAnims.length;
+            (sprite as any)._cycleIndex = nextIndex;
+            const nextAnim = cycleAnims[nextIndex];
+            const frames = Assets.get(SECTION_CONFIGS[bunnyGroups.indexOf(group)].instrument).animations[nextAnim];
+            sprite.textures = frames;
+            sprite.currentFrame = 0;
+            sprite.play();
+          }
+        }
+      }
+    }
 
     for (let i = 0; i < bunnyGroups.length; i++) {
       const group = bunnyGroups[i];
