@@ -854,6 +854,132 @@ export function createScene(app: Application): Container {
     return 1; // lukewarm crowd stays quiet; check again shortly
   };
 
+  // --- Audience thrown items (flowers/money when happy, tomatoes/chairs when angry) ---
+  // Items are thrown from the bottom of the screen toward the audience in the middle,
+  // shrinking out on impact.
+  const AUDIENCE_THROW_HAPPY_AT = 75; // meter value at or above which crowd throws flowers/money
+  const AUDIENCE_THROW_ANGRY_AT = 25; // meter value at or below which crowd throws tomatoes/chairs
+  const AUDIENCE_MAX_THROWN_ITEMS = 8; // max concurrent thrown items
+
+  interface ThrownItem {
+    sprite: Sprite;
+    timeline: ReturnType<typeof gsap.timeline>;
+    targetX: number;
+    targetY: number;
+  }
+  const thrownItems: ThrownItem[] = [];
+  let throwTimer = 0;
+
+  const pickThrowTexture = (happy: boolean): Texture => {
+    if (happy) {
+      return Math.random() < 0.5 ? Assets.get("flowers") : Assets.get("money");
+    }
+    return Math.random() < 0.5 ? Assets.get("tomato") : Assets.get("chair");
+  };
+
+  const removeThrownItem = (entry: ThrownItem) => {
+    const idx = thrownItems.indexOf(entry);
+    if (idx !== -1) thrownItems.splice(idx, 1);
+    entry.timeline.kill();
+    if (!entry.sprite.destroyed) entry.sprite.destroy();
+  };
+
+  const clearThrownItems = () => {
+    [...thrownItems].forEach(removeThrownItem);
+  };
+
+  const spawnThrownItem = (happy: boolean): boolean => {
+    if (thrownItems.length >= AUDIENCE_MAX_THROWN_ITEMS) return false;
+
+    const texture = pickThrowTexture(happy);
+    const sprite = new Sprite(texture);
+    sprite.anchor.set(0.5);
+    sprite.texture.source.scaleMode = "nearest";
+    sprite.zIndex = 900; // Below speech bubbles but above orchestra
+
+    // Start from bottom of screen, random x position
+    const startX = 80 + Math.random() * (app.screen.width - 160);
+    const startY = app.screen.height + 50; // Below screen
+
+    // Target: audience area 1/3 up from bottom (2/3 from top = ~66.7% from top)
+    const targetX = app.screen.width / 2 + (Math.random() - 0.5) * 200;
+    const targetY = app.screen.height * (2 / 3); // 1/3 from bottom = 2/3 from top
+
+    sprite.position.set(startX, startY);
+    sprite.scale.set(2.4 + Math.random() * 1.2); // 3x bigger: was 0.8-1.2, now 2.4-3.6
+    sprite.rotation = (Math.random() - 0.5) * 0.5; // Slight random rotation
+
+    scene.addChild(sprite);
+
+    const entry: ThrownItem = {
+      sprite,
+      timeline: gsap.timeline(),
+      targetX,
+      targetY,
+    };
+    thrownItems.push(entry);
+
+    // Calculate flight duration based on distance
+    const distance = Math.hypot(targetX - startX, targetY - startY);
+    const flightDuration = 0.6 + distance / 1200; // 0.6s to ~1.2s
+
+    entry.timeline
+      .eventCallback("onComplete", () => removeThrownItem(entry))
+      // Arc upward and toward target
+      .to(sprite, {
+        x: targetX,
+        y: targetY,
+        rotation: sprite.rotation + (Math.random() - 0.5) * 2, // Tumble in air
+        duration: flightDuration,
+        ease: "power2.out",
+      })
+      // Impact: shrink and fade out
+      .to(sprite.scale, {
+        x: 0,
+        y: 0,
+        duration: 0.18,
+        ease: "back.in(2)",
+      })
+      .to(sprite, {
+        alpha: 0,
+        duration: 0.12,
+        ease: "power2.in",
+      }, "<");
+
+    return true;
+  };
+
+  /** Called each frame while a song plays; spawns thrown items based on audience mood. */
+  const updateThrownItems = (dt: number): void => {
+    const satisfaction = retentionMeter.getValue();
+
+    throwTimer -= dt;
+    if (throwTimer <= 0) {
+      if (satisfaction >= AUDIENCE_THROW_HAPPY_AT) {
+        // Happy crowd throws flowers/money - more often when very happy
+        const joy = (satisfaction - AUDIENCE_THROW_HAPPY_AT) / (100 - AUDIENCE_THROW_HAPPY_AT); // 0..1
+        const delay = 1.5 - joy * 1.0 + Math.random() * 0.8; // 0.5s to 1.5s
+        if (spawnThrownItem(true)) {
+          throwTimer = delay;
+        } else {
+          throwTimer = 0.3;
+        }
+      } else if (satisfaction <= AUDIENCE_THROW_ANGRY_AT) {
+        // Angry crowd throws tomatoes/chairs - more often when very angry
+        const anger = 1 - satisfaction / AUDIENCE_THROW_ANGRY_AT; // 0..1
+        const delay = 1.5 - anger * 1.0 + Math.random() * 0.8; // 0.5s to 1.5s
+        if (spawnThrownItem(false)) {
+          throwTimer = delay;
+        } else {
+          throwTimer = 0.3;
+        }
+      } else {
+        // Neutral crowd doesn't throw things
+        throwTimer = 1;
+      }
+    }
+  };
+
   const tryFixActiveSection = () => {
     if (retentionMeter.isGameOver() || inMenu || paused) return;
     const param = GESTURE_TO_PARAM[currentGesture];
@@ -1003,6 +1129,9 @@ export function createScene(app: Application): Container {
       if (audienceTimer <= 0) {
         audienceTimer = updateAudienceReaction();
       }
+
+      // Update thrown items (flowers/money/tomatoes/chairs)
+      updateThrownItems(dt);
     }
   };
   app.ticker.add(onTick);
@@ -1046,7 +1175,9 @@ export function createScene(app: Application): Container {
     retentionMeter.reset();
     gameOverScreen.hide();
     clearAudienceBubbles();
+    clearThrownItems();
     audienceTimer = AUDIENCE_START_DELAY;
+    throwTimer = 0;
 
     // Re-enable bunnies and reset positions
     repositionStage();
@@ -1078,6 +1209,7 @@ export function createScene(app: Application): Container {
     audioEngine.stop();
     updateAudioStatus();
     gameOverScreen.show();
+    clearThrownItems();
 
     // Disable bunnies during game over
     allBunnies.forEach((bunny) => {
@@ -1225,6 +1357,7 @@ export function createScene(app: Application): Container {
       if (t) clearTimeout(t);
     });
     clearAudienceBubbles();
+    clearThrownItems();
     audioEngine.dispose();
     app.renderer.off("resize", resize);
     retentionMeter.destroy();
