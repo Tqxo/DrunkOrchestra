@@ -68,12 +68,14 @@ function createOrchestraUI(app: Application): OrchestraUI {
   sectionLabel.anchor.set(0.5);
   sectionLabel.x = app.screen.width / 2;
   sectionLabel.y = 40;
+  sectionLabel.roundPixels = true;
   container.addChild(sectionLabel);
 
   const sectionDisplay = new Text({ text: "1", style: sectionStyle });
   sectionDisplay.anchor.set(0.5);
   sectionDisplay.x = app.screen.width / 2;
   sectionDisplay.y = 80;
+  sectionDisplay.roundPixels = true;
   container.addChild(sectionDisplay);
 
   // Section indicator bar (5 sections)
@@ -113,12 +115,14 @@ function createOrchestraUI(app: Application): OrchestraUI {
   gestureLabel.anchor.set(1, 0);
   gestureLabel.x = app.screen.width - 20;
   gestureLabel.y = 40;
+  gestureLabel.roundPixels = true;
   container.addChild(gestureLabel);
 
   const gestureDisplay = new Text({ text: "—", style: gestureStyle });
   gestureDisplay.anchor.set(1, 0);
   gestureDisplay.x = app.screen.width - 20;
   gestureDisplay.y = 70;
+  gestureDisplay.roundPixels = true;
   container.addChild(gestureDisplay);
 
   // Gesture legend
@@ -134,7 +138,8 @@ function createOrchestraUI(app: Application): OrchestraUI {
   const legendDisplay = new Text({ text: legendText, style: legendStyle });
   legendDisplay.anchor.set(1, 0);
   legendDisplay.x = app.screen.width - 20;
-  legendDisplay.y = 110;
+  legendDisplay.y = 140;
+  legendDisplay.roundPixels = true;
   container.addChild(legendDisplay);
 
   function updateSection(section: number): void {
