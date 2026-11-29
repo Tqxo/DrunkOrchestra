@@ -514,7 +514,7 @@ export class GameOverScreen extends Container {
       stroke: { color: 0x000000, width: 3 },
       align: "center",
     });
-    this._message = new Text({ text: "The crowd has left the venue...\nClick to try again", style: messageStyle });
+    this._message = new Text({ text: "The crowd has left the venue...\nPick a song to try again", style: messageStyle });
     this._message.anchor.set(0.5);
     this._message.x = appWidth / 2;
     this._message.y = appHeight / 2 + 40;
@@ -534,7 +534,7 @@ export class GameOverScreen extends Container {
     this._retryButton.addChild(btnBg);
 
     const btnText = new Text({
-      text: "RETRY",
+      text: "SONG SELECT",
       style: { fontFamily: '"Geist Pixel", monospace', fontSize: 28, fontWeight: "bold", fill: 0xffffff, stroke: { color: 0x000000, width: 2 } }
     });
     btnText.anchor.set(0.5);

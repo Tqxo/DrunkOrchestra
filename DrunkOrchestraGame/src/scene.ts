@@ -288,6 +288,7 @@ export function createScene(app: Application): Container {
     try {
       await audioEngine.start(false);
       audioStarted = true;
+      audienceTimer = AUDIENCE_START_DELAY; // give the crowd a moment before it reacts
       updateAudioStatus();
     } catch (err) {
       console.warn("Waiting for user gesture to start audio:", err);
@@ -576,6 +577,178 @@ export function createScene(app: Application): Container {
       .to(bubble.scale, { x: 0.85, y: 0.85, duration: 0.28, ease: "power2.in" }, "<");
   };
 
+  // --- Audience reactions -----------------------------------------------------
+  // While a song plays, the crowd heckles from the bottom of the screen: praise when
+  // the satisfaction meter is high, boos when it is low, and nothing in between.
+  const AUDIENCE_PRAISE_AT = 65; // meter value at or above which the crowd cheers
+  const AUDIENCE_BOO_AT = 40; // meter value at or below which the crowd boos
+  const AUDIENCE_START_DELAY = 3; // seconds of quiet after a song starts
+  const AUDIENCE_MAX_BUBBLES = 3;
+
+  const PRAISE_PHRASES = [
+    "BRAVO!",
+    "ENCORE!",
+    "MAGNIFICENT!",
+    "BRAVISSIMO!",
+    "WHAT A SHOW!",
+    "*CLAP CLAP CLAP*",
+    "SUBLIME!",
+    "I'M IN TEARS!",
+  ];
+  const BOO_PHRASES = [
+    "BOOOO!",
+    "GET OFF THE STAGE!",
+    "MY EARS!",
+    "I WANT A REFUND!",
+    "ARE THEY DRUNK?!",
+    "BOO! HISS!",
+    "MY CAT PLAYS BETTER!",
+    "IS THIS JAZZ?",
+  ];
+
+  const AUDIENCE_STYLE = {
+    praise: { fill: 0xecfdf5, text: 0x166534 },
+    boo: { fill: 0xfee2e2, text: 0x991b1b },
+  } as const;
+
+  interface AudienceBubble {
+    bubble: Container;
+    halfWidth: number;
+    timeline: ReturnType<typeof gsap.timeline>;
+  }
+  const audienceBubbles: AudienceBubble[] = [];
+  let audienceTimer = AUDIENCE_START_DELAY;
+
+  const pickRandom = <T,>(items: readonly T[]): T => items[Math.floor(Math.random() * items.length)];
+
+  const removeAudienceBubble = (entry: AudienceBubble) => {
+    const idx = audienceBubbles.indexOf(entry);
+    if (idx !== -1) audienceBubbles.splice(idx, 1);
+    entry.timeline.kill();
+    if (!entry.bubble.destroyed) entry.bubble.destroy({ children: true });
+  };
+
+  const clearAudienceBubbles = () => {
+    [...audienceBubbles].forEach(removeAudienceBubble);
+  };
+
+  /** Finds a spot along the bottom of the screen that doesn't overlap another crowd bubble. */
+  const findAudienceSlot = (halfWidth: number): number | null => {
+    const minX = 40 + halfWidth;
+    // Keep clear of the satisfaction meter on the right.
+    const maxX = app.screen.width - 170 - halfWidth;
+    if (maxX < minX) return null;
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const x = minX + Math.random() * (maxX - minX);
+      const overlaps = audienceBubbles.some(
+        (other) => Math.abs(other.bubble.x - x) < other.halfWidth + halfWidth + 12
+      );
+      if (!overlaps) return x;
+    }
+    return null;
+  };
+
+  const spawnAudienceBubble = (kind: "praise" | "boo"): boolean => {
+    if (audienceBubbles.length >= AUDIENCE_MAX_BUBBLES) return false;
+    const colors = AUDIENCE_STYLE[kind];
+
+    const reactionText = new Text({
+      text: pickRandom(kind === "praise" ? PRAISE_PHRASES : BOO_PHRASES),
+      style: new TextStyle({
+        fontFamily: '"Geist Pixel", monospace',
+        fontSize: 20,
+        fontWeight: "bold",
+        fill: colors.text,
+        align: "center",
+        wordWrap: true,
+        wordWrapWidth: 220,
+      }),
+    });
+    reactionText.anchor.set(0.5);
+
+    const padX = 18;
+    const padY = 12;
+    const boxW = Math.max(130, reactionText.width + padX * 2);
+    const boxH = Math.max(46, reactionText.height + padY * 2);
+    const tailH = 20;
+
+    const x = findAudienceSlot(boxW / 2);
+    if (x === null) {
+      reactionText.destroy();
+      return false;
+    }
+
+    const bubble = new Container();
+    bubble.zIndex = 950;
+
+    const shape = new Graphics();
+    // Drop shadow
+    shape.roundRect(-boxW / 2 + 5, -boxH / 2 + 6, boxW, boxH, 14);
+    shape.fill({ color: 0x000000, alpha: 0.55 });
+
+    // Speech bubble body
+    shape.roundRect(-boxW / 2, -boxH / 2, boxW, boxH, 14);
+    shape.fill({ color: colors.fill, alpha: 0.98 });
+    shape.stroke({ width: 4, color: BUBBLE_BORDER_COLOR });
+
+    // Tail on the bottom edge, pointing down at the crowd below the screen
+    const tailSide = Math.random() < 0.5 ? -1 : 1;
+    const tailX = tailSide * boxW * 0.18;
+    shape.poly([
+      { x: tailX - 12, y: boxH / 2 - 2 },
+      { x: tailX + tailSide * 10, y: boxH / 2 + tailH },
+      { x: tailX + 12, y: boxH / 2 - 2 },
+    ]);
+    shape.fill({ color: colors.fill, alpha: 0.98 });
+    shape.stroke({ width: 4, color: BUBBLE_BORDER_COLOR });
+
+    bubble.addChild(shape, reactionText);
+
+    // Sit above the audio status line at the bottom of the screen.
+    const y = app.screen.height - 60 - tailH - boxH / 2 - Math.random() * 24;
+    const baseAngle = (Math.random() - 0.5) * 0.12;
+    bubble.position.set(x, y + 50);
+    bubble.rotation = baseAngle;
+    bubble.scale.set(0.6);
+    bubble.alpha = 0;
+    scene.addChild(bubble);
+
+    const entry: AudienceBubble = { bubble, halfWidth: boxW / 2, timeline: gsap.timeline() };
+    audienceBubbles.push(entry);
+
+    entry.timeline
+      .eventCallback("onComplete", () => removeAudienceBubble(entry))
+      // Pop up from the bottom of the screen
+      .to(bubble, { alpha: 1, y, duration: 0.22, ease: "back.out(2)" })
+      .to(bubble.scale, { x: 1, y: 1, duration: 0.22, ease: "back.out(2)" }, "<")
+      .to(bubble, {
+        rotation: baseAngle + (kind === "boo" ? 0.06 : -0.05),
+        duration: 0.12,
+        yoyo: true,
+        repeat: 1,
+      })
+      // Hold, then drift up and fade away
+      .to(bubble, { alpha: 0, y: y - 22, duration: 0.35, ease: "power2.in" }, "+=1.3")
+      .to(bubble.scale, { x: 0.85, y: 0.85, duration: 0.35, ease: "power2.in" }, "<");
+
+    return true;
+  };
+
+  /** Called while a song plays; returns the seconds until the crowd may react again. */
+  const updateAudienceReaction = (): number => {
+    const satisfaction = retentionMeter.getValue();
+    if (satisfaction >= AUDIENCE_PRAISE_AT) {
+      return spawnAudienceBubble("praise") ? 2 + Math.random() * 2.5 : 0.5;
+    }
+    if (satisfaction <= AUDIENCE_BOO_AT) {
+      // The angrier the crowd, the more often it boos.
+      const anger = 1 - satisfaction / AUDIENCE_BOO_AT; // 0..1
+      const delay = 3.5 - anger * 2 + Math.random() * 1.5;
+      return spawnAudienceBubble("boo") ? delay : 0.5;
+    }
+    return 1; // lukewarm crowd stays quiet; check again shortly
+  };
+
   const tryFixActiveSection = () => {
     if (retentionMeter.isGameOver() || inMenu || paused) return;
     const param = GESTURE_TO_PARAM[currentGesture];
@@ -697,6 +870,11 @@ export function createScene(app: Application): Container {
       } else {
         retentionMeter.setValue(retentionMeter.getValue() + 2.0 * dt);
       }
+
+      audienceTimer -= dt;
+      if (audienceTimer <= 0) {
+        audienceTimer = updateAudienceReaction();
+      }
     }
   };
   app.ticker.add(onTick);
@@ -732,11 +910,15 @@ export function createScene(app: Application): Container {
     }
   };
 
-  // Game Over Screen - added LAST so it renders on top of everything
-  const resetGame = () => {
+  // Game Over Screen - added LAST so it renders on top of everything.
+  // Its button resets the stage and returns to the song menu.
+  const returnToSongMenu = () => {
     // Reset game state
+    audioEngine.stop();
     retentionMeter.reset();
     gameOverScreen.hide();
+    clearAudienceBubbles();
+    audienceTimer = AUDIENCE_START_DELAY;
 
     // Re-enable bunnies and reset positions
     repositionStage();
@@ -752,11 +934,16 @@ export function createScene(app: Application): Container {
     debugSliders.setSliderValue("drainRate", 8);
     debugSliders.setSliderValue("fillRate", 20);
 
-    // Restart the current song
-    void tryStartAudio();
+    // Back to the song menu; picking a song (even the same one) starts it from the top.
+    audioStarted = false;
+    currentSong = null;
+    inMenu = true;
+    scene.addChild(songMenu); // bring to front
+    songMenu.show();
+    updateAudioStatus();
   };
 
-  let gameOverScreen = new GameOverScreen(app.screen.width, app.screen.height, resetGame);
+  let gameOverScreen = new GameOverScreen(app.screen.width, app.screen.height, returnToSongMenu);
   scene.addChild(gameOverScreen);
 
   retentionMeter.setGameOverCallback(() => {
@@ -884,7 +1071,7 @@ export function createScene(app: Application): Container {
 
     // Recreate game over screen for new dimensions
     gameOverScreen.destroy();
-    gameOverScreen = new GameOverScreen(app.screen.width, app.screen.height, resetGame);
+    gameOverScreen = new GameOverScreen(app.screen.width, app.screen.height, returnToSongMenu);
     scene.addChild(gameOverScreen);
   };
 
@@ -902,6 +1089,7 @@ export function createScene(app: Application): Container {
     fixedTimers.forEach((t) => {
       if (t) clearTimeout(t);
     });
+    clearAudienceBubbles();
     audioEngine.dispose();
     app.renderer.off("resize", resize);
     retentionMeter.destroy();

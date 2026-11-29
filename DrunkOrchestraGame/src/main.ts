@@ -14,8 +14,20 @@ import { gameReady, initPlatform, setLoadingProgress } from "./platform.ts";
 import { createScene } from "./scene.ts";
 import { createHandTracker, type HandTrackingResult } from "./handTracking.ts";
 import { createLeftHandCursor, createRightHandCursor } from "./handCursor.ts";
+import { preloadAudio } from "./audioEngine.ts";
+import { createLoadingScreen } from "./loadingScreen.ts";
+
+// The loading screen covers everything until the song menu is ready to use.
+const loadingScreen = createLoadingScreen();
+const rendererProgress = loadingScreen.addTask("Starting renderer", 1);
+const cameraProgress = loadingScreen.addTask("Starting camera & hand tracking", 4);
+const artProgress = loadingScreen.addTask("Loading art & fonts", 2);
+const audioProgress = loadingScreen.addTask("Loading instruments & songs", 10);
 
 await initPlatform();
+
+// Instruments and songs download in the background while everything else starts up.
+const audioReady = preloadAudio(audioProgress);
 
 const app = new Application();
 
@@ -26,6 +38,7 @@ await app.init({
   autoDensity: true,
   antialias: true,
 });
+rendererProgress(1);
 
 document.getElementById("pixi-container")!.appendChild(app.canvas);
 
@@ -92,6 +105,7 @@ const tracker = await createHandTracker({
   onError: (err) => console.error("Hand tracking error:", err),
   onPermissionChange: (granted) => console.log("Camera permission:", granted),
 });
+cameraProgress(1);
 
 // MediaPipe hand connections for preview drawing
 const CONNECTIONS = [
@@ -183,14 +197,22 @@ function drawPreviewLandmarks(result: HandTrackingResult) {
 }
 
 await Promise.all([
-  Assets.load(assets, setLoadingProgress),
+  Assets.load(assets, (progress) => {
+    setLoadingProgress(progress);
+    // Leave the last bit of this task for the fonts below.
+    artProgress(progress * 0.9);
+  }),
   document.fonts.load('16px "Geist Pixel"'),
   document.fonts.load('bold 16px "Geist Pixel"'),
   document.fonts.ready,
 ]);
+artProgress(1);
+
+await audioReady;
 
 const scene = createScene(app);
 app.stage.addChild(scene);
+loadingScreen.hide();
 
 // Get orchestra UI from scene
 const orchestraUI = (scene as any).orchestraUI;

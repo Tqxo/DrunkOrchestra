@@ -24,7 +24,7 @@ export interface SongInfo {
 const SONG_TITLES: Record<string, string> = {
   choral_fantasy: "Choral Fantasy",
   howls_moving_castle: "Howl's Moving Castle",
-  in_the_hall_of_the_mountain_king: "In the Hall of the Mountain King",
+  flight_of_the_bumblebee: "Flight of the Bumblebee",
   swan_lake: "Swan Lake",
   symphony_no_5: "Symphony No. 5",
 };
@@ -248,6 +248,66 @@ const PART_SAMPLER_CONFIGS: Record<string, SamplerConfig> = {
 
 const DEFAULT_SAMPLER_CONFIG = PART_SAMPLER_CONFIGS.piano;
 
+// --- Preloading -----------------------------------------------------------------
+// Anchor to Vite's base path. A page-relative "./samples/" breaks when the page is
+// opened as /DrunkOrchestra (no trailing slash), because it resolves to /samples/.
+const SAMPLES_ROOT = `${import.meta.env.BASE_URL.replace(/\/?$/, "/")}samples/`;
+
+function sampleBaseUrl(cfg: SamplerConfig): string {
+  return `${SAMPLES_ROOT}${cfg.instrument}/`;
+}
+
+/** Raw MIDI file bytes by url, filled by preloadAudio(). */
+const midiBytesCache = new Map<string, ArrayBuffer>();
+/** Decoded instrument samples by full url, filled by preloadAudio(). */
+const sampleCache = new Map<string, AudioBuffer>();
+let preloadPromise: Promise<void> | null = null;
+
+/**
+ * Downloads every song's MIDI and decodes every instrument sample up front, so a
+ * song starts almost instantly once it is picked. Never rejects: a file that fails
+ * here is simply fetched again (and reported) when a song needs it.
+ * @param onProgress called with 0..1 as files finish
+ */
+export function preloadAudio(onProgress?: (progress: number) => void): Promise<void> {
+  if (preloadPromise) return preloadPromise;
+
+  const midiJobs = [...new Set(Object.values(midiUrls))].map((url) => async () => {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`Could not load ${url} (HTTP ${response.status})`);
+    midiBytesCache.set(url, await response.arrayBuffer());
+  });
+
+  const sampleUrls = new Set<string>();
+  for (const cfg of Object.values(PART_SAMPLER_CONFIGS)) {
+    for (const file of Object.values(cfg.urls)) {
+      sampleUrls.add(sampleBaseUrl(cfg) + file);
+    }
+  }
+  const sampleJobs = [...sampleUrls].map((url) => async () => {
+    sampleCache.set(url, await Tone.ToneAudioBuffer.load(url));
+  });
+
+  const jobs = [...midiJobs, ...sampleJobs];
+  let done = 0;
+  onProgress?.(0);
+
+  preloadPromise = Promise.all(
+    jobs.map(async (job) => {
+      try {
+        await job();
+      } catch (err) {
+        console.warn("Preload failed, will retry when the song loads:", err);
+      } finally {
+        done++;
+        onProgress?.(done / jobs.length);
+      }
+    })
+  ).then(() => undefined);
+
+  return preloadPromise;
+}
+
 interface PreparedNoteEvent {
   time: number;
   playTime: number;
@@ -381,9 +441,14 @@ function prepareEvents(
 }
 
 async function readMidi(url: string): Promise<MidiJSON> {
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`Could not load ${url} (HTTP ${response.status})`);
-  const bytes = await response.arrayBuffer();
+  let bytes = midiBytesCache.get(url);
+  if (!bytes) {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`Could not load ${url} (HTTP ${response.status})`);
+    bytes = await response.arrayBuffer();
+    midiBytesCache.set(url, bytes);
+  }
+  // Parse a fresh copy every time so a song can never see another load's edits.
   return new Midi(bytes).toJSON();
 }
 
@@ -464,11 +529,13 @@ export class OrchestraAudioEngine {
 
   private createTrack(partId: string, data: MidiJSON): OrchestraTrack {
     const cfg = PART_SAMPLER_CONFIGS[partId] ?? DEFAULT_SAMPLER_CONFIG;
-    // Anchor to Vite's base path. A page-relative "./samples/" breaks when the page is
-    // opened as /DrunkOrchestra (no trailing slash), because it resolves to /samples/.
-    const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
-    const baseUrl = `${base}samples/${cfg.instrument}/`;
-    const sampler = new Tone.Sampler({ urls: cfg.urls, baseUrl });
+    const baseUrl = sampleBaseUrl(cfg);
+    // Use the preloaded audio where we have it; anything missing is downloaded as before.
+    const urls: Record<string, AudioBuffer | string> = {};
+    for (const [note, file] of Object.entries(cfg.urls)) {
+      urls[note] = sampleCache.get(baseUrl + file) ?? file;
+    }
+    const sampler = new Tone.Sampler({ urls, baseUrl });
 
     const dyn = new Tone.Gain(1);
     const trim = new Tone.Volume(cfg.trimDb);

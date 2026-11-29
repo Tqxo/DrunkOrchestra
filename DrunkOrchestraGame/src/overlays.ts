@@ -204,6 +204,16 @@ export class SongMenu extends Container {
     window.removeEventListener("keydown", this.onKeyDown, true);
   }
 
+  /** Brings the menu back (e.g. after a game over). The last song played stays highlighted. */
+  public show(): void {
+    this.done = false;
+    this.visible = true;
+    this.eventMode = "static";
+    // Re-adding the same listener is a no-op, so this is safe even if it's still attached.
+    window.addEventListener("keydown", this.onKeyDown, true);
+    this.drawRows();
+  }
+
   public override destroy(): void {
     window.removeEventListener("keydown", this.onKeyDown, true);
     super.destroy({ children: true });
