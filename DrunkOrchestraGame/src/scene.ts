@@ -855,26 +855,70 @@ export function createScene(app: Application): Container {
   };
 
   // --- Audience thrown items (flowers/money when happy, tomatoes/chairs when angry) ---
-  // Items are thrown from the bottom of the screen toward the audience in the middle,
-  // shrinking out on impact.
+  // Items are thrown from the bottom of the screen at one musician of a section that is
+  // playing in the current song, and land on the lower part of that musician (the top
+  // part is kept clear because the section's issue text sits there). They shrink out on impact.
   const AUDIENCE_THROW_HAPPY_AT = 75; // meter value at or above which crowd throws flowers/money
   const AUDIENCE_THROW_ANGRY_AT = 25; // meter value at or below which crowd throws tomatoes/chairs
   const AUDIENCE_MAX_THROWN_ITEMS = 8; // max concurrent thrown items
+  const CHAIR_SIZE_MULT = 1.35; // chairs are drawn a bit bigger than the other items
+
+  // Where on the target musician an item may land, as fractions of the sprite's size
+  // measured from its centre (the sprites use anchor 0.5). x: -0.3..0.3 keeps it on the
+  // body; y: 0.05..0.35 is the lower half, below the issue text above each section and
+  // (even for a big chair) clear of the section name underneath.
+  const HIT_X_RANGE = 0.3;
+  const HIT_Y_MIN = 0.05;
+  const HIT_Y_MAX = 0.35;
+
+  type ThrowKind = "flowers" | "money" | "tomato" | "chair";
 
   interface ThrownItem {
     sprite: Sprite;
     timeline: ReturnType<typeof gsap.timeline>;
-    targetX: number;
-    targetY: number;
+    /** The musician this item is aimed at. */
+    target: AnimatedSprite;
+    /** Landing point on the target, as fractions of its base size from its centre. */
+    hitFx: number;
+    hitFy: number;
   }
   const thrownItems: ThrownItem[] = [];
   let throwTimer = 0;
 
-  const pickThrowTexture = (happy: boolean): Texture => {
+  const pickThrowKind = (happy: boolean): ThrowKind => {
     if (happy) {
-      return Math.random() < 0.5 ? Assets.get("flowers") : Assets.get("money");
+      return Math.random() < 0.5 ? "flowers" : "money";
     }
-    return Math.random() < 0.5 ? Assets.get("tomato") : Assets.get("chair");
+    return Math.random() < 0.5 ? "tomato" : "chair";
+  };
+
+  /** Picks a random musician from a section the current song actually uses, or null if none. */
+  const pickThrowTarget = (): AnimatedSprite | null => {
+    // Musicians of each section the current song uses (a section that sits out, e.g. no
+    // piano in this song, is never aimed at).
+    const sections = bunnyGroups
+      .map((group, sectionIndex) =>
+        audioEngine.hasSection(sectionIndex)
+          ? group.map(({ sprite }) => sprite).filter((sprite) => !sprite.destroyed)
+          : []
+      )
+      .filter((musicians) => musicians.length > 0);
+    if (sections.length === 0) return null;
+    // Pick a section first so a solo pianist/drummer is as likely a target as a group of 5.
+    const musicians = sections[Math.floor(Math.random() * sections.length)];
+    return musicians[Math.floor(Math.random() * musicians.length)];
+  };
+
+  /**
+   * Current landing point on a musician. Uses the base scale (not the live scale, which
+   * briefly grows when a section bounces) and the live position, so the item still hits
+   * while the musician wobbles or the window is resized mid-flight.
+   */
+  const hitPoint = (entry: ThrownItem): { x: number; y: number } => {
+    const { target } = entry;
+    const w = target.texture.width * BUNNY_BASE_SCALE;
+    const h = target.texture.height * BUNNY_BASE_SCALE;
+    return { x: target.x + entry.hitFx * w, y: target.y + entry.hitFy * h };
   };
 
   const removeThrownItem = (entry: ThrownItem) => {
@@ -891,50 +935,65 @@ export function createScene(app: Application): Container {
   const spawnThrownItem = (happy: boolean): boolean => {
     if (thrownItems.length >= AUDIENCE_MAX_THROWN_ITEMS) return false;
 
-    const texture = pickThrowTexture(happy);
-    const sprite = new Sprite(texture);
+    const target = pickThrowTarget();
+    if (!target) return false;
+
+    const kind = pickThrowKind(happy);
+    const sprite = new Sprite(Assets.get<Texture>(kind));
     sprite.anchor.set(0.5);
     sprite.texture.source.scaleMode = "nearest";
     sprite.zIndex = 900; // Below speech bubbles but above orchestra
 
-    // Start from bottom of screen, random x position (narrower range near center)
+    const entry: ThrownItem = {
+      sprite,
+      timeline: gsap.timeline(),
+      target,
+      hitFx: (Math.random() * 2 - 1) * HIT_X_RANGE,
+      hitFy: HIT_Y_MIN + Math.random() * (HIT_Y_MAX - HIT_Y_MIN),
+    };
+    const landing = hitPoint(entry);
+
+    // Start below the bottom of the screen, roughly between the centre and the target
+    // so items aimed at the outer sections come in at an angle rather than sideways.
     const centerX = app.screen.width / 2;
-    const spreadX = 280; // Narrower spread around center
-    const startX = centerX + (Math.random() - 0.5) * spreadX;
+    const spreadX = 280;
+    const startX = (centerX + landing.x) / 2 + (Math.random() - 0.5) * spreadX;
     const startY = app.screen.height + 50; // Below screen
 
-    // Target: random x across narrower range near center, 1/3 up from bottom
-    const targetX = centerX + (Math.random() - 0.5) * spreadX;
-    const targetY = app.screen.height * (2 / 3); // 1/3 from bottom = 2/3 from top
-
-    // Start large, will shrink during flight
-    const startScale = 2.4 + Math.random() * 1.2; // 2.4-3.6
-    const endScale = 0.8 + Math.random() * 0.4; // 0.8-1.2 at landing
+    // Start large, will shrink during flight (chairs stay a bit bigger throughout)
+    const sizeMult = kind === "chair" ? CHAIR_SIZE_MULT : 1;
+    const startScale = (2.4 + Math.random() * 1.2) * sizeMult; // 2.4-3.6
+    const endScale = (0.8 + Math.random() * 0.4) * sizeMult; // 0.8-1.2 at landing
 
     sprite.position.set(startX, startY);
     sprite.scale.set(startScale);
     sprite.rotation = (Math.random() - 0.5) * 0.5; // Slight random rotation
 
     scene.addChild(sprite);
-
-    const entry: ThrownItem = {
-      sprite,
-      timeline: gsap.timeline(),
-      targetX,
-      targetY,
-    };
     thrownItems.push(entry);
 
     // Calculate flight duration based on distance
-    const distance = Math.hypot(targetX - startX, targetY - startY);
+    const distance = Math.hypot(landing.x - startX, landing.y - startY);
     const flightDuration = 0.6 + distance / 1200; // 0.6s to ~1.2s
+
+    // Fly along a progress value and re-read the landing point every frame, so the item
+    // follows the musician if it wobbles, bounces or the window is resized mid-flight.
+    const flight = { t: 0 };
 
     entry.timeline
       .eventCallback("onComplete", () => removeThrownItem(entry))
-      // Arc upward and toward target, shrinking as they approach
+      // Fly toward the target, shrinking as it approaches
+      .to(flight, {
+        t: 1,
+        duration: flightDuration,
+        ease: "power2.out",
+        onUpdate: () => {
+          if (sprite.destroyed || target.destroyed) return;
+          const { x, y } = hitPoint(entry);
+          sprite.position.set(startX + (x - startX) * flight.t, startY + (y - startY) * flight.t);
+        },
+      })
       .to(sprite, {
-        x: targetX,
-        y: targetY,
         rotation: sprite.rotation + (Math.random() - 0.5) * 2, // Tumble in air
         duration: flightDuration,
         ease: "power2.out",
